@@ -1,3 +1,10 @@
+export enum UserRole {
+  CREATOR = "CREATOR",
+  MEMBER = "MEMBER",
+}
+
+export const CREATOR_USER_ID = "1f16a186-2691-4c7c-b083-c2c5d1611466";
+
 export enum Occupation {
   ESTUDANTE = "Estudante",
   ESTAGIARIO = "Estagiário",
@@ -23,6 +30,7 @@ export const OCCUPATION_OPTIONS = Object.values(Occupation);
 
 export interface UserResponseDto {
   id: string;
+  role: UserRole;
   firstName: string;
   lastName: string;
   photoUrl: string;
@@ -55,9 +63,8 @@ export interface UpdateProfileDto {
   photoUrl?: string;
 }
 
-export interface UploadPhotoDto {
-  imageBase64: string;
-  extension: "png" | "jpg" | "jpeg";
-}
-
 export const DEFAULT_PROFILE_PICTURE = "standardProfilePicture/profilePicture.png";
+
+export function isCreatorRole(user?: UserResponseDto | null): boolean {
+  return Boolean(user && user.role === UserRole.CREATOR && user.id === CREATOR_USER_ID);
+}

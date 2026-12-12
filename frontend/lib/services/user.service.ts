@@ -7,18 +7,10 @@ import {
 } from "@/types/user.types";
 
 export class UserService {
-  /**
-   * Performs Google Login or Registration on backend.
-   * If the user already exists in Firestore, backend logs them in and returns 200.
-   * If new, backend requires firstName, lastName, occupation, company and returns 201.
-   */
   public async googleLogin(dto: GoogleLoginDto): Promise<ApiResponse<UserResponseDto>> {
     return Api.post<UserResponseDto>("/users/google-login", dto);
   }
 
-  /**
-   * Fetches the current authenticated user profile.
-   */
   public async getMe(idToken: string): Promise<ApiResponse<UserResponseDto>> {
     return Api.get<UserResponseDto>("/users/me", undefined, {
       headers: {
@@ -27,9 +19,6 @@ export class UserService {
     });
   }
 
-  /**
-   * Updates profile information (links, names, occupation, company, photoUrl, etc.).
-   */
   public async updateProfile(
     dto: UpdateProfileDto,
     idToken: string
@@ -39,6 +28,10 @@ export class UserService {
         Authorization: `Bearer ${idToken}`,
       },
     });
+  }
+
+  public async getPublicProfile(userId: string): Promise<ApiResponse<UserResponseDto>> {
+    return Api.get<UserResponseDto>(`/users/${encodeURIComponent(userId)}/public`);
   }
 }
 

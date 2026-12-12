@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 
 interface ModalProps {
@@ -15,8 +15,8 @@ interface ModalProps {
 const maxWidthMap = {
   sm: "max-w-sm",
   md: "max-w-md",
-  lg: "max-w-lg",
-  xl: "max-w-xl",
+  lg: "max-w-xl",
+  xl: "max-w-2xl",
 };
 
 export function Modal({
@@ -27,65 +27,79 @@ export function Modal({
   children,
   maxWidth = "md",
 }: ModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
-    };
+    const dialog = dialogRef.current;
+    if (!dialog) return;
 
     if (isOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
       document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
+    } else if (dialog.open) {
+      dialog.close();
+      document.body.style.overflow = "";
     }
 
     return () => {
-      document.body.style.overflow = "unset";
-      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = "";
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
+
+  const handleCancel = (e: React.SyntheticEvent<HTMLDialogElement>) => {
+    e.preventDefault();
+    onClose();
+  };
+
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    if (e.target === dialogRef.current) {
+      onClose();
+    }
+  };
 
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-title"
+    <dialog
+      ref={dialogRef}
+      onCancel={handleCancel}
+      onClick={handleBackdropClick}
+      aria-labelledby={titleId}
+      className={`editorial-dialog ${maxWidthMap[maxWidth]}`}
     >
-      <div
-        ref={modalRef}
-        className={`w-full ${maxWidthMap[maxWidth]} bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
-      >
-        {/* Modal Header */}
-        <div className="flex items-start justify-between p-6 border-b border-zinc-800/80">
-          <div>
-            <h2 id="modal-title" className="text-lg font-semibold text-zinc-100">
+      <div className="rounded-[2px] border border-white/[0.10] bg-[#0a0a0c] shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-2.5rem)] w-full">
+        {/* Sticky Editorial Header */}
+        <header className="px-6 py-5 border-b border-white/[0.08] bg-[#0a0a0c] flex items-start justify-between gap-4 shrink-0">
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              className="text-xl font-semibold tracking-tight text-white"
+            >
               {title}
             </h2>
             {description && (
-              <p className="mt-1 text-sm text-zinc-400">{description}</p>
+              <p className="mt-1 text-sm text-neutral-400">{description}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="p-1.5 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-600"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border border-white/[0.12] text-neutral-300 hover:text-white hover:border-white/35 transition-colors cursor-pointer shrink-0 font-mono text-[11px] tracking-[0.12em] uppercase"
           >
-            <X className="w-5 h-5" />
+            <span className="hidden sm:inline">ESC</span>
+            <X className="w-3.5 h-3.5" />
           </button>
-        </div>
+        </header>
 
-        {/* Modal Content */}
-        <div className="p-6 overflow-y-auto space-y-5">{children}</div>
+        {/* Scrollable Content */}
+        <div className="p-6 overflow-y-auto overscroll-contain bg-[#060608] space-y-5">
+          {children}
+        </div>
       </div>
-    </div>
+    </dialog>
   );
 }

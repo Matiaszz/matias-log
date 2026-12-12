@@ -1,23 +1,40 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Plus_Jakarta_Sans, Fira_Code } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { RegisterModal } from "@/components/auth/RegisterModal";
 import { Header } from "@/components/layout/Header";
+import { Footer } from "@/components/layout/Footer";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-plus-jakarta",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const firaCode = Fira_Code({
+  variable: "--font-fira-code",
   subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
 });
+
+export const viewport: Viewport = {
+  themeColor: "#050505",
+  colorScheme: "dark",
+};
 
 export const metadata: Metadata = {
-  title: "Matias Log | Plataforma de Autenticação",
-  description: "Acesso e gerenciamento de perfil com autenticação Google",
+  title: {
+    default: "Matias.log — Engenharia de Software, Arquitetura & Notas",
+    template: "%s | Matias.log",
+  },
+  description:
+    "Artigos, ensaios técnicos e notas práticas sobre engenharia de software, arquitetura backend, sistemas distribuídos e desenvolvimento web por Allan Matias.",
+  icons: {
+    icon: "/favicon.svg",
+  },
 };
 
 export default function RootLayout({
@@ -28,12 +45,13 @@ export default function RootLayout({
   return (
     <html
       lang="pt-BR"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
+      className={`${plusJakartaSans.variable} ${firaCode.variable} h-full antialiased dark`}
     >
-      <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100 font-sans selection:bg-zinc-800 selection:text-zinc-100">
+      <body className="min-h-full flex flex-col bg-[#050505] text-[#F5F5F5] font-sans">
         <AuthProvider>
           <Header />
           <main className="flex-1 flex flex-col">{children}</main>
+          <Footer />
           <RegisterModal />
         </AuthProvider>
       </body>

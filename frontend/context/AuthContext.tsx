@@ -23,6 +23,7 @@ import {
   GoogleLoginDto,
   UpdateProfileDto,
   DEFAULT_PROFILE_PICTURE,
+  isCreatorRole,
 } from "@/types/user.types";
 
 export interface PendingGoogleUser {
@@ -46,11 +47,14 @@ export interface RegisterFormData {
 interface AuthContextType {
   firebaseUser: FirebaseUser | null;
   user: UserResponseDto | null;
+  isCreator: boolean;
   idToken: string | null;
   loading: boolean;
+  authActionLoading: boolean;
   isPendingRegistration: boolean;
   pendingGoogleUser: PendingGoogleUser | null;
   error: string | null;
+  getFreshIdToken: () => Promise<string | null>;
   signInWithGoogle: () => Promise<void>;
   completeRegistration: (data: RegisterFormData) => Promise<boolean>;
   cancelRegistration: () => Promise<void>;
@@ -76,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserResponseDto | null>(null);
   const [idToken, setIdToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authActionLoading, setAuthActionLoading] = useState<boolean>(false);
   const [isPendingRegistration, setIsPendingRegistration] = useState<boolean>(false);
   const [pendingGoogleUser, setPendingGoogleUser] = useState<PendingGoogleUser | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,12 +89,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
   }, []);
 
+  const getFreshIdToken = useCallback(async (): Promise<string | null> => {
+    const activeFirebaseUser = auth.currentUser || firebaseUser;
+    if (!activeFirebaseUser) return idToken;
+    try {
+      const fresh = await activeFirebaseUser.getIdToken();
+      setIdToken(fresh);
+      return fresh;
+    } catch {
+      return idToken;
+    }
+  }, [firebaseUser, idToken]);
+
   const syncBackendUser = useCallback(async (fUser: FirebaseUser) => {
     try {
       const token = await fUser.getIdToken();
       setIdToken(token);
 
-      // Attempt to get existing user from backend
       const meResponse = await userService.getMe(token);
 
       if (meResponse.success && meResponse.data) {
@@ -99,8 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // If user not found on backend, prompt for registration completion
-      const nameParts = (fUser.displayName || "").trim().split(" ");
+      const nameParts = (fUser.displayName || "").trim().split(/\s+/);
       const suggestedFirstName = nameParts[0] || "";
       const suggestedLastName = nameParts.slice(1).join(" ") || "";
 
@@ -114,16 +129,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       setIsPendingRegistration(true);
       setUser(null);
-    } catch (err) {
-      console.error("Erro ao sincronizar usuário:", err);
-      setError("Erro ao carregar dados do usuário.");
+    } catch {
+      setError("Não foi possível carregar os dados da sua conta.");
     }
   }, []);
 
-  // Monitor Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fUser) => {
-      setLoading(true);
       setFirebaseUser(fUser);
 
       if (fUser) {
@@ -144,7 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = async () => {
     try {
       setError(null);
-      setLoading(true);
+      setAuthActionLoading(true);
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
       const result = await signInWithPopup(auth, provider);
@@ -152,12 +164,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const token = await fUser.getIdToken();
       setIdToken(token);
 
-      // Try initial login
-      const nameParts = (fUser.displayName || "").trim().split(" ");
+      const nameParts = (fUser.displayName || "").trim().split(/\s+/);
       const suggestedFirstName = nameParts[0] || "";
       const suggestedLastName = nameParts.slice(1).join(" ") || "";
 
-      // Attempt backend google login with minimal info
       const loginPayload: GoogleLoginDto = {
         idToken: token,
         firstName: suggestedFirstName,
@@ -172,7 +182,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsPendingRegistration(false);
         setPendingGoogleUser(null);
       } else {
-        // Needs mandatory registration fields (occupation, company)
         setPendingGoogleUser({
           idToken: token,
           firebaseUid: fUser.uid,
@@ -184,28 +193,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsPendingRegistration(true);
       }
     } catch (err: unknown) {
-      const fbErr = err as { code?: string; message?: string };
-      if (fbErr.code !== "auth/popup-closed-by-user" && fbErr.code !== "auth/cancelled-popup-request") {
-        setError(fbErr.message || "Falha na autenticação com o Google.");
+      const fbErr = err as { code?: string };
+      if (
+        fbErr.code !== "auth/popup-closed-by-user" &&
+        fbErr.code !== "auth/cancelled-popup-request"
+      ) {
+        setError("Não foi possível entrar com o Google. Tente novamente.");
       }
     } finally {
-      setLoading(false);
+      setAuthActionLoading(false);
     }
   };
 
   const completeRegistration = async (data: RegisterFormData): Promise<boolean> => {
-    if (!pendingGoogleUser || !idToken) {
-      setError("Sessão de registro inválida ou expirada. Tente fazer login novamente.");
+    const freshToken = (await getFreshIdToken()) || pendingGoogleUser?.idToken;
+    if (!pendingGoogleUser || !freshToken) {
+      setError("Sua sessão expirou. Tente entrar novamente.");
       return false;
     }
 
     try {
-      setLoading(true);
+      setAuthActionLoading(true);
       setError(null);
 
       let chosenPhotoUrl = pendingGoogleUser.photoUrl || DEFAULT_PROFILE_PICTURE;
 
-      // Direct, safe upload to Firebase Storage from frontend
       if (data.photoFile) {
         const ext = getFileExtension(data.photoFile.name);
         if (ext) {
@@ -220,7 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const payload: GoogleLoginDto = {
-        idToken,
+        idToken: freshToken,
         firstName: data.firstName.trim(),
         lastName: data.lastName.trim(),
         occupation: data.occupation.trim(),
@@ -231,7 +243,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await userService.googleLogin(payload);
 
       if (!response.success || !response.data) {
-        setError(response.error?.message || "Erro ao concluir cadastro.");
+        setError(response.error?.message || "Não foi possível concluir seu cadastro.");
         return false;
       }
 
@@ -239,12 +251,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsPendingRegistration(false);
       setPendingGoogleUser(null);
       return true;
-    } catch (err) {
-      console.error("Erro ao registrar:", err);
-      setError("Ocorreu um erro ao salvar seu cadastro.");
+    } catch {
+      setError("Ocorreu um erro ao salvar seu cadastro. Tente novamente.");
       return false;
     } finally {
-      setLoading(false);
+      setAuthActionLoading(false);
     }
   };
 
@@ -257,105 +268,101 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const updateProfile = async (data: UpdateProfileDto): Promise<boolean> => {
-    if (!idToken) {
-      setError("Usuário não autenticado.");
+    const token = await getFreshIdToken();
+    if (!token) {
+      setError("Faça login para atualizar seu perfil.");
       return false;
     }
 
     try {
-      setLoading(true);
+      setAuthActionLoading(true);
       setError(null);
-      const res = await userService.updateProfile(data, idToken);
+      const res = await userService.updateProfile(data, token);
 
       if (res.success && res.data) {
         setUser(res.data);
         return true;
-      } else {
-        setError(res.error?.message || "Erro ao atualizar dados.");
-        return false;
       }
-    } catch (err) {
-      console.error("Erro ao atualizar perfil:", err);
-      setError("Erro de rede ao salvar alterações.");
+
+      setError(res.error?.message || "Não foi possível salvar as alterações.");
+      return false;
+    } catch {
+      setError("Erro de conexão ao salvar alterações.");
       return false;
     } finally {
-      setLoading(false);
+      setAuthActionLoading(false);
     }
   };
 
   const uploadProfilePicture = async (file: File): Promise<boolean> => {
-    if (!firebaseUser || !idToken) {
-      setError("Usuário não autenticado.");
+    const token = await getFreshIdToken();
+    if (!firebaseUser || !token) {
+      setError("Faça login para alterar sua foto.");
       return false;
     }
 
     const ext = getFileExtension(file.name);
     if (!ext) {
-      setError("Formato de arquivo inválido. Use apenas PNG, JPG ou JPEG.");
+      setError("Use apenas imagens PNG ou JPG.");
       return false;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      setError("Tamanho máximo de imagem é 5MB.");
+      setError("A imagem deve ter no máximo 5 MB.");
       return false;
     }
 
     try {
-      setLoading(true);
+      setAuthActionLoading(true);
       setError(null);
 
       const mimeType = ext === "png" ? "image/png" : "image/jpeg";
       const storageRef = ref(storage, `pictures/${firebaseUser.uid}/profilePicture.${ext}`);
 
-      // Direct upload from frontend to Firebase Storage (enforced by storage security rules)
       await uploadBytes(storageRef, file, { contentType: mimeType });
       const downloadUrl = await getDownloadURL(storageRef);
 
-      // Update profile with the new public photo URL
-      const res = await userService.updateProfile({ photoUrl: downloadUrl }, idToken);
+      const res = await userService.updateProfile({ photoUrl: downloadUrl }, token);
 
       if (res.success && res.data) {
         setUser(res.data);
         return true;
-      } else {
-        setError(res.error?.message || "Erro ao atualizar foto no perfil.");
-        return false;
       }
-    } catch (err: unknown) {
-      console.error("Erro ao fazer upload da foto:", err);
-      const errorObj = err as Error;
-      setError(errorObj.message || "Erro ao processar e salvar a imagem.");
+
+      setError(res.error?.message || "Não foi possível atualizar sua foto.");
+      return false;
+    } catch {
+      setError("Não foi possível enviar a imagem. Tente novamente.");
       return false;
     } finally {
-      setLoading(false);
+      setAuthActionLoading(false);
     }
   };
 
   const refreshUser = async () => {
-    if (!idToken) return;
+    const token = await getFreshIdToken();
+    if (!token) return;
     try {
-      const res = await userService.getMe(idToken);
+      const res = await userService.getMe(token);
       if (res.success && res.data) {
         setUser(res.data);
       }
-    } catch (err) {
-      console.error("Erro ao atualizar dados:", err);
+    } catch {
+      // Ignore silent refresh failure
     }
   };
 
   const signOut = async () => {
     try {
-      setLoading(true);
+      setAuthActionLoading(true);
       await firebaseSignOut(auth);
       setUser(null);
       setIdToken(null);
       setIsPendingRegistration(false);
       setPendingGoogleUser(null);
       setError(null);
-    } catch (err) {
-      console.error("Erro ao sair:", err);
     } finally {
-      setLoading(false);
+      setAuthActionLoading(false);
     }
   };
 
@@ -364,11 +371,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         firebaseUser,
         user,
+        isCreator: isCreatorRole(user),
         idToken,
         loading,
+        authActionLoading,
         isPendingRegistration,
         pendingGoogleUser,
         error,
+        getFreshIdToken,
         signInWithGoogle,
         completeRegistration,
         cancelRegistration,

@@ -1,26 +1,185 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-fira-code), ui-monospace, SFMono-Regular, monospace;
+  --color-void: #050505;
+  --color-surface: #0a0a0c;
+  --color-recessed: #060608;
+  --color-elevated: #0c0c0f;
+  --color-hairline: #1c1c1f;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root {
+  --bg-void: #050505;
+  --bg-surface: #0a0a0c;
+  --bg-recessed: #060608;
+  --bg-elevated: #0c0c0f;
+  --border-hairline: #1c1c1f;
+
+  /* Editorial Dark Wine Accent System */
+  --accent: #9F1239;
+  --accent-hover: #BE123C;
+  --accent-text: #E11D48;
+  --accent-cta-text: #FFFFFF;
+  --accent-subtle: rgba(159, 18, 57, 0.14);
+  --accent-border: rgba(159, 18, 57, 0.38);
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-void);
+  color: #F5F5F5;
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-void);
+  color: #F5F5F5;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: rgba(159, 18, 57, 0.45);
+  color: #FFFFFF;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #08080a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #242429;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9F1239;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #242429 #08080a;
+}
+
+/* Unified Wine Accent Utilities */
+.text-accent {
+  color: var(--accent-text);
+}
+
+.bg-accent {
+  background-color: var(--accent);
+  color: var(--accent-cta-text);
+}
+
+.bg-accent:hover {
+  background-color: var(--accent-hover);
+}
+
+.border-accent {
+  border-color: var(--accent);
+}
+
+.border-accent-soft {
+  border-color: var(--accent-border);
+}
+
+.bg-accent-soft {
+  background-color: var(--accent-subtle);
+}
+
+/* Editorial Display Typography */
+.display-hero {
+  letter-spacing: -0.04em;
+  line-height: 0.94;
+  text-wrap: balance;
+}
+
+.display-section {
+  letter-spacing: -0.035em;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+
+.editorial-prose {
+  max-width: 68ch;
+  line-height: 1.78;
+  text-wrap: pretty;
+}
+
+/* Editorial Row Hover (Matches Portfolio) */
+.article-row {
+  transition: background-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.article-row:hover .article-title,
+.article-row:focus-within .article-title {
+  color: #FFFFFF;
+}
+
+.article-row:hover .article-arrow,
+.article-row:focus-within .article-arrow {
+  color: var(--accent-text);
+  transform: translate(2px, -2px);
+}
+
+/* Native Editorial Dialog */
+dialog.editorial-dialog {
+  background: transparent;
+  color: #F5F5F5;
+  border: none;
+  padding: 0;
+  margin: auto;
+  max-height: calc(100dvh - 2.5rem);
+  width: calc(100vw - 2rem);
+  overflow: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              overlay 0.24s allow-discrete,
+              display 0.24s allow-discrete;
+}
+
+dialog.editorial-dialog::backdrop {
+  background-color: rgba(5, 5, 5, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 1;
+  transition: opacity 0.24s ease,
+              overlay 0.24s allow-discrete,
+              display 0.24s allow-discrete;
+}
+
+@starting-style {
+  dialog.editorial-dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  dialog.editorial-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

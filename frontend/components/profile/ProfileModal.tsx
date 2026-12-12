@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import {
   Globe,
   Building,
@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Camera,
+  LogOut,
+  ExternalLink,
 } from "lucide-react";
 import { LinkedinIcon, GithubIcon } from "@/components/ui/Icons";
 import { Modal } from "@/components/ui/Modal";
@@ -17,50 +19,42 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { UserAvatar } from "@/components/profile/UserAvatar";
 import { useAuth } from "@/context/AuthContext";
-import { OCCUPATION_OPTIONS } from "@/types/user.types";
+import { OCCUPATION_OPTIONS, UserResponseDto } from "@/types/user.types";
+import { formatMemberSince } from "@/lib/format";
 
 interface ProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
-  const { user, updateProfile, uploadProfilePicture, loading, error, clearError } = useAuth();
+function ProfileFormBody({
+  user,
+  isCreator,
+  onClose,
+}: {
+  user: UserResponseDto;
+  isCreator: boolean;
+  onClose: () => void;
+}) {
+  const { updateProfile, uploadProfilePicture, signOut, authActionLoading, error } = useAuth();
 
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [occupation, setOccupation] = useState("");
-  const [company, setCompany] = useState("");
-  const [linkedinUrl, setLinkedinUrl] = useState("");
-  const [githubUrl, setGithubUrl] = useState("");
-  const [websiteUrl, setWebsiteUrl] = useState("");
+  const [firstName, setFirstName] = useState(user.firstName || "");
+  const [lastName, setLastName] = useState(user.lastName || "");
+  const [occupation, setOccupation] = useState(user.occupation || "");
+  const [company, setCompany] = useState(user.company || "");
+  const [linkedinUrl, setLinkedinUrl] = useState(user.linkedinUrl || "");
+  const [githubUrl, setGithubUrl] = useState(user.githubUrl || "");
+  const [websiteUrl, setWebsiteUrl] = useState(user.websiteUrl || "");
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (user && isOpen) {
-      setFirstName(user.firstName || "");
-      setLastName(user.lastName || "");
-      setOccupation(user.occupation || "");
-      setCompany(user.company || "");
-      setLinkedinUrl(user.linkedinUrl || "");
-      setGithubUrl(user.githubUrl || "");
-      setWebsiteUrl(user.websiteUrl || "");
-      setFormErrors({});
-      setSuccessMessage(null);
-      clearError();
-    }
-  }, [user, isOpen, clearError]);
-
-  if (!user) return null;
-
   const validateUrl = (url: string): boolean => {
     if (!url.trim()) return true;
     try {
-      new URL(url.trim());
-      return true;
+      const parsed = new URL(url.trim());
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
     } catch {
       return false;
     }
@@ -74,15 +68,21 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
     if (!ext || !["png", "jpg", "jpeg"].includes(ext)) {
       setFormErrors((prev) => ({
         ...prev,
-        photo: "Apenas imagens PNG, JPG ou JPEG são permitidas.",
+        photo: "Escolha uma imagem no formato PNG ou JPG.",
       }));
       return;
     }
 
+    setFormErrors((prev) => {
+      const next = { ...prev };
+      delete next.photo;
+      return next;
+    });
+
     const success = await uploadProfilePicture(file);
     if (success) {
-      setSuccessMessage("Foto de perfil atualizada com sucesso!");
-      setTimeout(() => setSuccessMessage(null), 3000);
+      setSuccessMessage("Foto atualizada.");
+      setTimeout(() => setSuccessMessage(null), 2800);
     }
   };
 
@@ -90,19 +90,19 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
     e.preventDefault();
     const errors: Record<string, string> = {};
 
-    if (!firstName.trim()) errors.firstName = "Nome é obrigatório.";
-    if (!lastName.trim()) errors.lastName = "Sobrenome é obrigatório.";
-    if (!occupation.trim()) errors.occupation = "Cargo é obrigatório.";
-    if (!company.trim()) errors.company = "Empresa é obrigatória.";
+    if (!firstName.trim()) errors.firstName = "Informe seu nome.";
+    if (!lastName.trim()) errors.lastName = "Informe seu sobrenome.";
+    if (!occupation.trim()) errors.occupation = "Selecione sua área ou ocupação.";
+    if (!company.trim()) errors.company = "Informe sua empresa ou instituição.";
 
     if (linkedinUrl && !validateUrl(linkedinUrl)) {
-      errors.linkedinUrl = "URL do LinkedIn inválida (inclua https://).";
+      errors.linkedinUrl = "Informe um endereço válido começando com https://";
     }
     if (githubUrl && !validateUrl(githubUrl)) {
-      errors.githubUrl = "URL do GitHub inválida (inclua https://).";
+      errors.githubUrl = "Informe um endereço válido começando com https://";
     }
     if (websiteUrl && !validateUrl(websiteUrl)) {
-      errors.websiteUrl = "URL do Website inválida (inclua https://).";
+      errors.websiteUrl = "Informe um endereço válido começando com https://";
     }
 
     setFormErrors(errors);
@@ -113,91 +113,45 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
       lastName: lastName.trim(),
       occupation: occupation.trim(),
       company: company.trim(),
-      linkedinUrl: linkedinUrl.trim() || undefined,
-      githubUrl: githubUrl.trim() || undefined,
-      websiteUrl: websiteUrl.trim() || undefined,
+      linkedinUrl: linkedinUrl.trim(),
+      githubUrl: githubUrl.trim(),
+      websiteUrl: websiteUrl.trim(),
     });
 
     if (ok) {
-      setSuccessMessage("Perfil atualizado com sucesso!");
+      setSuccessMessage("Perfil atualizado.");
       setTimeout(() => {
         setSuccessMessage(null);
         onClose();
-      }, 1200);
+      }, 1000);
     }
   };
 
-  const hasLinkedin = Boolean(linkedinUrl.trim());
-  const hasGithub = Boolean(githubUrl.trim());
-  const hasWebsite = Boolean(websiteUrl.trim());
-  const willBeComplete = hasLinkedin && hasGithub && hasWebsite;
+  const handleSignOut = async () => {
+    onClose();
+    await signOut();
+  };
+
+  const memberSince = formatMemberSince(user.createdAt);
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Editar Perfil"
-      description="Gerencie suas informações profissionais e links de contato."
-      maxWidth="lg"
-    >
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Profile Status Banner */}
-        <div
-          className={`p-3.5 rounded-xl border flex items-start gap-3 text-xs ${
-            user.isProfileComplete
-              ? "bg-emerald-950/30 border-emerald-800/60 text-emerald-300"
-              : "bg-amber-950/30 border-amber-800/60 text-amber-300"
-          }`}
-        >
-          {user.isProfileComplete ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          )}
-          <div className="space-y-1">
-            <p className="font-semibold">
-              {user.isProfileComplete
-                ? "Perfil 100% Completo"
-                : "Perfil Incompleto (Borda amarela na foto)"}
-            </p>
-            <p className="text-zinc-400">
-              {user.isProfileComplete
-                ? "Seus links sociais e dados profissionais estão preenchidos."
-                : "Para remover a marcação discreta de perfil incompleto, preencha os 3 links sociais: LinkedIn, GitHub e Site."}
-            </p>
-          </div>
-        </div>
-
-        {/* Success / Error Feedback */}
-        {successMessage && (
-          <div className="p-3 bg-emerald-950/50 border border-emerald-800 text-emerald-200 text-xs rounded-xl flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-        )}
-
-        {error && (
-          <div className="p-3 bg-red-950/50 border border-red-800 text-red-200 text-xs rounded-xl flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Photo change area */}
-        <div className="flex items-center gap-4 p-4 bg-zinc-950/60 border border-zinc-800 rounded-xl">
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-[#0a0a0c] border border-[#1c1c1f] rounded-[2px]">
+        <div className="flex items-center gap-4">
           <div className="relative">
             <UserAvatar
               photoUrl={user.photoUrl}
               firstName={user.firstName}
               lastName={user.lastName}
-              isProfileComplete={user.isProfileComplete}
-              size="xl"
+              isCreator={isCreator}
+              size="lg"
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="absolute -bottom-1 -right-1 p-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-full border border-zinc-700 shadow-md transition-colors cursor-pointer"
-              title="Trocar foto de perfil"
+              className="absolute -bottom-1.5 -right-1.5 p-1.5 bg-[#0a0a0c] hover:bg-[#141418] text-neutral-200 rounded-[2px] border border-white/[0.18] transition-colors cursor-pointer"
+              title="Alterar foto"
+              aria-label="Alterar foto de perfil"
             >
               <Camera className="w-3.5 h-3.5" />
             </button>
@@ -210,113 +164,217 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
             />
           </div>
 
-          <div className="flex-1 space-y-1">
-            <p className="text-sm font-medium text-zinc-200">Foto de Perfil</p>
-            <p className="text-xs text-zinc-400">
-              Salva no Cloud Storage com formato PNG, JPG ou JPEG.
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-base font-semibold text-white truncate">
+                {user.firstName} {user.lastName}
+              </p>
+              <Badge variant={isCreator ? "accent" : "default"}>
+                {isCreator ? "Autor" : "Membro"}
+              </Badge>
+            </div>
+            <p className="text-sm text-neutral-400 truncate">
+              {user.occupation}
+              {user.company ? ` · ${user.company}` : ""}
             </p>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              leftIcon={<Upload className="w-3.5 h-3.5" />}
-              onClick={() => fileInputRef.current?.click()}
-              isLoading={loading}
-            >
-              Carregar nova foto
-            </Button>
+            {memberSince && (
+              <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-neutral-500">
+                No blog desde {memberSince}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Basic Info */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input
-            label="Nome"
-            required
-            value={firstName}
-            onChange={(e) => setFirstName(e.target.value)}
-            error={formErrors.firstName}
-          />
-          <Input
-            label="Sobrenome"
-            required
-            value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
-            error={formErrors.lastName}
-          />
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          leftIcon={<Upload className="w-3.5 h-3.5" />}
+          onClick={() => fileInputRef.current?.click()}
+          isLoading={authActionLoading}
+        >
+          Trocar foto
+        </Button>
+      </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Select
-            label="Cargo / Ocupação"
-            required
-            options={OCCUPATION_OPTIONS}
-            value={occupation}
-            onChange={(e) => setOccupation(e.target.value)}
-            error={formErrors.occupation}
-          />
-          <Input
-            label="Empresa"
-            required
-            value={company}
-            onChange={(e) => setCompany(e.target.value)}
-            error={formErrors.company}
-            leftIcon={<Building className="w-4 h-4" />}
-          />
-        </div>
+      {formErrors.photo && (
+        <p className="text-xs text-[#E11D48]">{formErrors.photo}</p>
+      )}
 
-        {/* Social / Portfolio Links for Recruiter Insights */}
-        <div className="space-y-3 pt-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              Links Profissionais & Portfólio
-            </label>
-            <Badge
-              variant={willBeComplete ? "success" : "warning"}
-              size="sm"
+      {(user.linkedinUrl || user.githubUrl || user.websiteUrl) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {user.linkedinUrl && (
+            <a
+              href={user.linkedinUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] text-xs text-neutral-300 hover:text-white hover:border-white/30 transition-colors"
             >
-              {[hasLinkedin, hasGithub, hasWebsite].filter(Boolean).length}/3 Links
-            </Badge>
-          </div>
-
-          <Input
-            label="LinkedIn URL"
-            placeholder="https://linkedin.com/in/seuperfil"
-            value={linkedinUrl}
-            onChange={(e) => setLinkedinUrl(e.target.value)}
-            error={formErrors.linkedinUrl}
-            leftIcon={<LinkedinIcon className="w-4 h-4 text-sky-400" />}
-          />
-
-          <Input
-            label="GitHub URL"
-            placeholder="https://github.com/seuperfil"
-            value={githubUrl}
-            onChange={(e) => setGithubUrl(e.target.value)}
-            error={formErrors.githubUrl}
-            leftIcon={<GithubIcon className="w-4 h-4 text-zinc-300" />}
-          />
-
-          <Input
-            label="Site / Portfólio URL"
-            placeholder="https://seusite.com"
-            value={websiteUrl}
-            onChange={(e) => setWebsiteUrl(e.target.value)}
-            error={formErrors.websiteUrl}
-            leftIcon={<Globe className="w-4 h-4 text-emerald-400" />}
-          />
+              <LinkedinIcon className="w-3.5 h-3.5" />
+              <span>LinkedIn</span>
+              <ExternalLink className="w-3 h-3 text-neutral-500" />
+            </a>
+          )}
+          {user.githubUrl && (
+            <a
+              href={user.githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] text-xs text-neutral-300 hover:text-white hover:border-white/30 transition-colors"
+            >
+              <GithubIcon className="w-3.5 h-3.5" />
+              <span>GitHub</span>
+              <ExternalLink className="w-3 h-3 text-neutral-500" />
+            </a>
+          )}
+          {user.websiteUrl && (
+            <a
+              href={user.websiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] text-xs text-neutral-300 hover:text-white hover:border-white/30 transition-colors"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Site</span>
+              <ExternalLink className="w-3 h-3 text-neutral-500" />
+            </a>
+          )}
         </div>
+      )}
 
-        {/* Actions */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-800/80">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Fechar
+      {successMessage && (
+        <div className="p-3 bg-emerald-950/30 border border-emerald-800/50 text-emerald-200 text-xs rounded-[2px] flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{successMessage}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3 bg-[#9F1239]/15 border border-[#9F1239]/40 text-rose-200 text-xs rounded-[2px] flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-[#E11D48] shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Input
+          label="Nome"
+          required
+          value={firstName}
+          onChange={(e) => setFirstName(e.target.value)}
+          error={formErrors.firstName}
+        />
+        <Input
+          label="Sobrenome"
+          required
+          value={lastName}
+          onChange={(e) => setLastName(e.target.value)}
+          error={formErrors.lastName}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Select
+          label="Ocupação"
+          required
+          options={OCCUPATION_OPTIONS}
+          value={occupation}
+          onChange={(e) => setOccupation(e.target.value)}
+          error={formErrors.occupation}
+        />
+        <Input
+          label="Empresa ou instituição"
+          required
+          value={company}
+          onChange={(e) => setCompany(e.target.value)}
+          error={formErrors.company}
+          leftIcon={<Building className="w-4 h-4" />}
+        />
+      </div>
+
+      <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+        <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-neutral-400">
+          Links pessoais (opcional)
+        </p>
+
+        <Input
+          label="LinkedIn"
+          placeholder="https://linkedin.com/in/seuperfil"
+          value={linkedinUrl}
+          onChange={(e) => setLinkedinUrl(e.target.value)}
+          error={formErrors.linkedinUrl}
+          leftIcon={<LinkedinIcon className="w-4 h-4" />}
+        />
+
+        <Input
+          label="GitHub"
+          placeholder="https://github.com/seuperfil"
+          value={githubUrl}
+          onChange={(e) => setGithubUrl(e.target.value)}
+          error={formErrors.githubUrl}
+          leftIcon={<GithubIcon className="w-4 h-4" />}
+        />
+
+        <Input
+          label="Site pessoal"
+          placeholder="https://seusite.com"
+          value={websiteUrl}
+          onChange={(e) => setWebsiteUrl(e.target.value)}
+          error={formErrors.websiteUrl}
+          leftIcon={<Globe className="w-4 h-4" />}
+        />
+      </div>
+
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          leftIcon={<LogOut className="w-3.5 h-3.5" />}
+          onClick={handleSignOut}
+        >
+          Sair da conta
+        </Button>
+
+        <div className="flex items-center justify-end gap-2.5">
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            Cancelar
           </Button>
-          <Button type="submit" variant="primary" isLoading={loading}>
-            Salvar Alterações
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={authActionLoading}
+          >
+            Salvar perfil
           </Button>
         </div>
-      </form>
+      </div>
+    </form>
+  );
+}
+
+export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
+  const { user, isCreator } = useAuth();
+
+  if (!user) return null;
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Seu perfil"
+      description="Como seu nome e informações aparecem nos comentários do blog."
+      maxWidth="lg"
+    >
+      {isOpen && (
+        <ProfileFormBody
+          key={`${user.id}-${user.firstName}-${user.lastName}`}
+          user={user}
+          isCreator={isCreator}
+          onClose={onClose}
+        />
+      )}
     </Modal>
   );
 }

@@ -51,7 +51,7 @@ export interface ApiErrorDetail {
 /**
  * Generic standard API response structure used across frontend and backend.
  */
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   success: boolean;
   data: T | null;
   error: ApiErrorDetail | null;

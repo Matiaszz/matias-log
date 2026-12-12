@@ -1,325 +1,728 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState, useRef, useCallback, Suspense } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  Globe,
-  Building,
-  Briefcase,
-  CheckCircle2,
-  AlertCircle,
-  ExternalLink,
-  Edit3,
-  Sparkles,
+  Search,
+  X,
+  ArrowUpRight,
+  SlidersHorizontal,
+  PenLine,
+  Heart,
+  MessageSquare,
+  Loader2,
 } from "lucide-react";
-import { LinkedinIcon, GithubIcon } from "@/components/ui/Icons";
 import { useAuth } from "@/context/AuthContext";
-import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
-import { UserAvatar } from "@/components/profile/UserAvatar";
-import { ProfileModal } from "@/components/profile/ProfileModal";
-import { Badge } from "@/components/ui/Badge";
+import { postService } from "@/lib/services/post.service";
+import {
+  POST_SORT_OPTIONS,
+  PostSortBy,
+  PostStatus,
+  PostSummary,
+} from "@/types/post.types";
+import { formatEditorialDate } from "@/lib/format";
+import { BrandLogo } from "@/components/brand/BrandLogo";
+import { RecommendationsSection } from "@/components/blog/RecommendationsSection";
+import { PostRow } from "@/components/blog/PostRow";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 
-export default function HomePage() {
-  const { user, loading, signInWithGoogle, signOut } = useAuth();
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+function BlogHomeContent() {
+  const searchParams = useSearchParams();
+  const { isCreator, idToken } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-3 border-zinc-700 border-t-white rounded-full animate-spin" />
-          <p className="text-sm text-zinc-400 font-medium">Carregando...</p>
-        </div>
-      </div>
+  const initialQueryParam = searchParams.get("q") || "";
+  const initialCategoryParam = searchParams.get("category") || "";
+  const initialTagParam = searchParams.get("tag") || "";
+  const initialSortParam = searchParams.get("sort") as PostSortBy | null;
+  const validInitialSort: PostSortBy =
+    initialSortParam &&
+    ["recent", "relevant", "popular", "discussed", "oldest"].includes(initialSortParam)
+      ? initialSortParam
+      : initialQueryParam
+      ? "relevant"
+      : "recent";
+
+  const [posts, setPosts] = useState<PostSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
+
+  const [mostRelevant, setMostRelevant] = useState<PostSummary[]>([]);
+  const [mostRecent, setMostRecent] = useState<PostSummary[]>([]);
+  const [recsLoaded, setRecsLoaded] = useState(false);
+
+  const [searchInput, setSearchInput] = useState(initialQueryParam);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQueryParam);
+  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategoryParam);
+  const [selectedTag, setSelectedTag] = useState<string>(initialTagParam);
+  const [sortBy, setSortBy] = useState<PostSortBy>(validInitialSort);
+  const [creatorStatusFilter, setCreatorStatusFilter] = useState<PostStatus | "all">("all");
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const [loadedFeedKey, setLoadedFeedKey] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const loadingMoreRef = useRef(false);
+
+  const activeFeedKey = `${debouncedQuery}|${sortBy}|${selectedCategory}|${selectedTag}|${
+    isCreator ? creatorStatusFilter : "published"
+  }|${idToken || ""}|${reloadNonce}`;
+  const activeFeedKeyRef = useRef(activeFeedKey);
+  const loadingPosts = loadedFeedKey !== activeFeedKey;
+
+  useEffect(() => {
+    activeFeedKeyRef.current = activeFeedKey;
+  }, [activeFeedKey]);
+
+  // Keyboard shortcut: "/" or Cmd/Ctrl+K focuses full-text search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (!isTyping && e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Debounce search query and automatically prioritize relevance when typing
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const trimmed = searchInput.trim();
+      setDebouncedQuery(trimmed);
+      if (trimmed && sortBy === "recent") {
+        setSortBy("relevant");
+      }
+    }, 260);
+
+    return () => clearTimeout(timer);
+  }, [searchInput, sortBy]);
+
+  // Load recommendations (Most Relevant & Most Recent)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchRecs() {
+      const res = await postService.getRecommendations({ limit: 3 }, idToken);
+      if (cancelled) return;
+      if (res.success && res.data) {
+        setMostRelevant(res.data.mostRelevant);
+        setMostRecent(res.data.mostRecent);
+      }
+      setRecsLoaded(true);
+    }
+
+    fetchRecs();
+    return () => {
+      cancelled = true;
+    };
+  }, [idToken, reloadNonce]);
+
+  // Load main posts feed (FTS, category, tag, sort, status)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchFeed() {
+      const res = await postService.listPosts(
+        {
+          q: debouncedQuery || undefined,
+          sort: sortBy,
+          category: selectedCategory || undefined,
+          tag: selectedTag || undefined,
+          status: isCreator ? creatorStatusFilter : "published",
+          page: 1,
+          limit: 10,
+        },
+        idToken
+      );
+
+      if (cancelled) return;
+
+      if (res.success && res.data) {
+        setPosts(res.data.items);
+        setTotal(res.data.total);
+        setPage(res.data.page);
+        setHasMore(res.data.hasMore);
+        setCategories(res.data.categories);
+        setError(null);
+        setLoadMoreError(null);
+      } else {
+        setError(res.error?.message || "Não foi possível carregar os artigos.");
+      }
+
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setLoadedFeedKey(activeFeedKey);
+    }
+
+    fetchFeed();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeFeedKey,
+    debouncedQuery,
+    sortBy,
+    selectedCategory,
+    selectedTag,
+    isCreator,
+    creatorStatusFilter,
+    idToken,
+  ]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMoreRef.current || loadingPosts || !hasMore) return;
+
+    const requestFeedKey = activeFeedKey;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+
+    const res = await postService.listPosts(
+      {
+        q: debouncedQuery || undefined,
+        sort: sortBy,
+        category: selectedCategory || undefined,
+        tag: selectedTag || undefined,
+        status: isCreator ? creatorStatusFilter : "published",
+        page: page + 1,
+        limit: 10,
+      },
+      idToken
     );
-  }
 
-  // LOGGED-IN STATE
-  if (user) {
-    return (
-      <div className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
-        {/* Welcome Greeting */}
-        <section className="space-y-2">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-400">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Sessão Ativa</span>
+    // Ignore stale page response if filters/search changed mid-flight
+    if (activeFeedKeyRef.current !== requestFeedKey) {
+      return;
+    }
+
+    if (res.success && res.data) {
+      setPosts((prev) => {
+        const seenIds = new Set(prev.map((item) => item.id));
+        const uniqueNext = res.data!.items.filter((item) => !seenIds.has(item.id));
+        return [...prev, ...uniqueNext];
+      });
+      setTotal(res.data.total);
+      setPage(res.data.page);
+      setHasMore(res.data.hasMore);
+    } else {
+      setLoadMoreError(
+        res.error?.message || "Não foi possível carregar mais artigos."
+      );
+    }
+
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+  }, [
+    activeFeedKey,
+    loadingPosts,
+    hasMore,
+    debouncedQuery,
+    sortBy,
+    selectedCategory,
+    selectedTag,
+    isCreator,
+    creatorStatusFilter,
+    page,
+    idToken,
+  ]);
+
+  // Infinite scroll observer on bottom sentinel
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMore || loadingPosts || loadMoreError) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadMore();
+        }
+      },
+      {
+        rootMargin: "320px 0px",
+        threshold: 0,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadingPosts, loadMoreError, handleLoadMore]);
+
+  const clearAllFilters = () => {
+    setSearchInput("");
+    setDebouncedQuery("");
+    setSelectedCategory("");
+    setSelectedTag("");
+    setSortBy("recent");
+    if (isCreator) setCreatorStatusFilter("all");
+  };
+
+  const handleLikeChange = (
+    postId: string,
+    next: { liked: boolean; likesCount: number }
+  ) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, likedByMe: next.liked, likesCount: next.likesCount }
+          : p
+      )
+    );
+  };
+
+  const isFiltering = Boolean(
+    debouncedQuery || selectedCategory || selectedTag
+  );
+
+  const leadPost =
+    !isFiltering && posts.length > 0
+      ? posts.find((p) => p.featured && p.status === "published") ||
+        mostRelevant[0] ||
+        posts[0]
+      : null;
+
+  return (
+    <div className="w-full max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-12">
+      {/* Editorial Hero + Full-Text Search */}
+      <section className="relative pt-12 sm:pt-16 lg:pt-20 pb-12 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute right-2 sm:right-8 lg:right-14 top-4 opacity-[0.07]"
+        >
+          <BrandLogo
+            decorative
+            fill="#A5123B"
+            className="h-[220px] sm:h-[300px] lg:h-[360px] w-auto"
+          />
+        </div>
+
+        <div className="relative z-10 space-y-8">
+          <div className="space-y-4 max-w-4xl">
+            <h1 className="display-hero text-[clamp(3rem,7.2vw,5.8rem)] font-bold text-[#F5F5F5]">
+              Matias<span className="text-accent">.</span>log
+            </h1>
+            <p className="text-lg sm:text-xl text-neutral-300 leading-relaxed max-w-[60ch]">
+              Ensaios, notas técnicas e decisões reais sobre{" "}
+              <strong className="text-white font-semibold">
+                engenharia de software, arquitetura e sistemas em produção
+              </strong>
+              .
+            </p>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Olá, {user.firstName}! 👋
-          </h1>
-          <p className="text-base text-zinc-400">
-            Que bom ver você por aqui. Seu perfil profissional está pronto no sistema.
-          </p>
-        </section>
 
-        {/* Incomplete Profile Discrete Banner */}
-        {!user.isProfileComplete && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-amber-950/20 border border-amber-800/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="p-2 rounded-xl bg-amber-900/40 border border-amber-700/50 text-amber-400 shrink-0 mt-0.5 sm:mt-0">
-                <AlertCircle className="w-5 h-5" />
+          <div className="border-y border-white/[0.08] py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono text-[11px] sm:text-xs tracking-[0.12em] uppercase">
+            <span className="text-neutral-300">
+              Por Allan Matias <span className="text-neutral-600 mx-2">—</span>{" "}
+              <span className="text-neutral-400">
+                Java · TypeScript · Arquitetura · Cloud
+              </span>
+            </span>
+            <span className="text-neutral-400">
+              {total === 1 ? "1 artigo" : `${total} artigos`}
+            </span>
+          </div>
+
+          {/* Full-Text Search Bar */}
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-3 items-center pt-1">
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-4 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Pesquisar por título, conteúdo, categoria ou tag..."
+                aria-label="Pesquisar artigos"
+                className="w-full bg-[#0a0a0c] border border-[#1c1c1f] focus:border-white/40 rounded-[2px] pl-11 pr-24 py-3.5 text-sm sm:text-base text-[#F5F5F5] placeholder:text-neutral-500 focus:outline-none transition-colors"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput("");
+                    setDebouncedQuery("");
+                  }}
+                  aria-label="Limpar pesquisa"
+                  className="absolute right-3 p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex items-center gap-1 absolute right-3.5 px-2 py-0.5 rounded-[2px] border border-[#1c1c1f] bg-[#050505] font-mono text-[10px] text-neutral-500 pointer-events-none">
+                  Ctrl K
+                </kbd>
+              )}
+            </div>
+
+            {isCreator && (
+              <Link
+                href="/escrever"
+                className="bg-accent font-mono text-xs font-semibold tracking-[0.12em] uppercase px-5 py-3.5 rounded-[2px] transition-colors inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                <PenLine className="w-3.5 h-3.5" />
+                <span>Escrever artigo</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Featured Lead Story */}
+      {leadPost && !loadingPosts && (
+        <section className="border-t border-[#1c1c1f] py-12 lg:py-14">
+          <Link
+            href={`/post/${leadPost.slug}`}
+            className="article-row group grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-12 items-center"
+          >
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.12em]">
+                <span className="text-accent">Em destaque</span>
+                <span className="text-neutral-700">—</span>
+                <span className="text-neutral-300">{leadPost.category}</span>
+                <span className="text-neutral-700">·</span>
+                <span className="text-neutral-500">
+                  {formatEditorialDate(leadPost.publishedAt)} · {leadPost.readingTimeMinutes} min
+                </span>
               </div>
-              <div className="space-y-0.5">
-                <h3 className="text-sm font-semibold text-amber-200">
-                  Complete seu perfil para maior visibilidade
-                </h3>
-                <p className="text-xs text-zinc-400">
-                  Adicione seus links de LinkedIn, GitHub e Site pessoal para remover o aviso e se destacar para recrutadores.
-                </p>
+
+              <h2 className="article-title display-section text-3xl sm:text-4xl lg:text-5xl font-bold text-[#F5F5F5] transition-colors">
+                {leadPost.title}
+              </h2>
+
+              <p className="text-base sm:text-lg text-neutral-400 leading-relaxed max-w-[62ch]">
+                {leadPost.subtitle || leadPost.excerpt}
+              </p>
+
+              <div className="pt-2 flex items-center gap-5 font-mono text-xs uppercase tracking-[0.1em] text-neutral-400">
+                <span className="inline-flex items-center gap-1.5 text-white">
+                  <span>Ler artigo</span>
+                  <ArrowUpRight className="article-arrow w-4 h-4 text-accent transition-transform" />
+                </span>
+                <span className="text-neutral-700">·</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Heart className="w-3.5 h-3.5" />
+                  {leadPost.likesCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  {leadPost.commentsCount}
+                </span>
               </div>
             </div>
+
+            {leadPost.coverImageUrl ? (
+              <div className="aspect-[16/10] rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] overflow-hidden">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={leadPost.coverImageUrl}
+                  alt={leadPost.title}
+                  className="w-full h-full object-cover block"
+                />
+              </div>
+            ) : (
+              <div className="p-8 rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] space-y-4">
+                <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-accent">
+                  Resumo
+                </p>
+                <p className="text-sm sm:text-base text-neutral-300 leading-relaxed">
+                  {leadPost.excerpt}
+                </p>
+                {leadPost.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {leadPost.tags.slice(0, 4).map((tag) => (
+                      <span
+                        key={tag}
+                        className="font-mono text-[11px] px-2 py-0.5 border border-[#1c1c1f] bg-[#050505] text-neutral-400"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </Link>
+        </section>
+      )}
+
+      {/* Recommendations Section: Mais Relevantes & Mais Recentes */}
+      {!isFiltering && (
+        <RecommendationsSection
+          id="recomendados"
+          heading="Recomendados"
+          subtitle="Explore os artigos mais relevantes pela comunidade ou acompanhe as notas mais recentes."
+          mostRelevant={mostRelevant}
+          mostRecent={mostRecent}
+          loading={!recsLoaded}
+        />
+      )}
+
+      {/* Main Explore, Filter & Sort Feed */}
+      <section id="artigos" className="border-t border-[#1c1c1f] py-14">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-[#1c1c1f]">
+          <div className="space-y-2">
+            <h2 className="display-section text-3xl sm:text-4xl font-bold text-white">
+              {debouncedQuery ? `Resultados para “${debouncedQuery}”` : "Todos os artigos"}
+            </h2>
+            <p className="font-mono text-xs text-neutral-400">
+              {loadingPosts
+                ? "Buscando no índice..."
+                : total === 0
+                ? "Nenhum artigo encontrado"
+                : total === 1
+                ? "1 artigo encontrado"
+                : `${total} artigos encontrados`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {isCreator && (
+              <div className="inline-flex items-center border border-[#1c1c1f] rounded-[2px] bg-[#0a0a0c] p-0.5">
+                {(
+                  [
+                    { value: "all", label: "Todos" },
+                    { value: "published", label: "Publicados" },
+                    { value: "hidden", label: "Ocultos" },
+                    { value: "draft", label: "Rascunhos" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setCreatorStatusFilter(item.value)}
+                    className={`font-mono text-[11px] uppercase tracking-[0.1em] px-2.5 py-1.5 rounded-[1px] transition-colors cursor-pointer ${
+                      creatorStatusFilter === item.value
+                        ? "bg-[#9F1239] text-white"
+                        : "text-neutral-400 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="inline-flex items-center gap-2 border border-[#1c1c1f] bg-[#0a0a0c] rounded-[2px] px-3 py-2">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+              <label
+                htmlFor="sort-posts"
+                className="font-mono text-[11px] uppercase tracking-[0.1em] text-neutral-400 shrink-0"
+              >
+                Ordenar:
+              </label>
+              <select
+                id="sort-posts"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as PostSortBy)}
+                className="bg-transparent font-mono text-[11px] uppercase tracking-[0.08em] text-white focus:outline-none cursor-pointer"
+              >
+                {POST_SORT_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="bg-[#0a0a0c] text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {(categories.length > 0 || selectedTag) && (
+          <div className="py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory("")}
+                className={`font-mono text-[11px] uppercase tracking-[0.1em] px-3 py-1.5 rounded-[2px] border transition-colors cursor-pointer ${
+                  !selectedCategory
+                    ? "border-[#9F1239] bg-[#9F1239]/16 text-white"
+                    : "border-[#1c1c1f] bg-transparent text-neutral-400 hover:text-white hover:border-white/30"
+                }`}
+              >
+                Todas
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() =>
+                    setSelectedCategory((prev) => (prev === cat ? "" : cat))
+                  }
+                  className={`font-mono text-[11px] uppercase tracking-[0.1em] px-3 py-1.5 rounded-[2px] border transition-colors cursor-pointer ${
+                    selectedCategory === cat
+                      ? "border-[#9F1239] bg-[#9F1239]/16 text-white"
+                      : "border-[#1c1c1f] bg-transparent text-neutral-400 hover:text-white hover:border-white/30"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {selectedTag && (
+              <div className="flex items-center gap-2">
+                <Badge variant="accent">
+                  <span>#{selectedTag}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTag("")}
+                    aria-label="Remover filtro de tag"
+                    className="hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </Badge>
+              </div>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <div className="my-8 p-5 rounded-[2px] border border-[#9F1239]/40 bg-[#9F1239]/12 flex items-center justify-between gap-4">
+            <p className="text-sm text-rose-200">{error}</p>
             <Button
-              variant="secondary"
+              type="button"
+              variant="outline"
               size="sm"
-              onClick={() => setIsProfileModalOpen(true)}
-              className="shrink-0 bg-amber-900/30 text-amber-200 border-amber-700/60 hover:bg-amber-900/60 font-medium"
+              onClick={() => setReloadNonce((n) => n + 1)}
             >
-              Completar Perfil
+              Tentar novamente
             </Button>
           </div>
         )}
 
-        {/* Profile Card */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Main User Info Card */}
-          <div className="md:col-span-2 bg-zinc-900/70 border border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xs">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-zinc-800/80">
-              <div className="flex items-center gap-4">
-                <UserAvatar
-                  photoUrl={user.photoUrl}
-                  firstName={user.firstName}
-                  lastName={user.lastName}
-                  isProfileComplete={user.isProfileComplete}
-                  size="xl"
-                  onClick={() => setIsProfileModalOpen(true)}
-                />
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xl font-bold text-white">
-                      {user.firstName} {user.lastName}
-                    </h2>
-                    <Badge
-                      variant={user.isProfileComplete ? "success" : "warning"}
-                      size="sm"
-                    >
-                      {user.isProfileComplete ? "Perfil Completo" : "Perfil Incompleto"}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 text-sm text-zinc-400">
-                    <Briefcase className="w-4 h-4 text-zinc-500 shrink-0" />
-                    <span className="font-medium text-zinc-200">{user.occupation}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-zinc-400">
-                    <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                    <span>{user.company}</span>
-                  </div>
-                </div>
+        {loadingPosts ? (
+          <div className="divide-y divide-[#1c1c1f]">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="py-8 space-y-3">
+                <div className="h-3 w-44 bg-[#121216] animate-pulse" />
+                <div className="h-7 w-2/3 bg-[#141418] animate-pulse" />
+                <div className="h-4 w-full max-w-2xl bg-[#0e0e12] animate-pulse" />
               </div>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Edit3 className="w-3.5 h-3.5" />}
-                onClick={() => setIsProfileModalOpen(true)}
-                className="w-full sm:w-auto"
-              >
-                Editar Perfil
-              </Button>
-            </div>
-
-            {/* Social / Recruiter Links */}
-            <div className="space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Links & Portfólio
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {/* LinkedIn */}
-                {user.linkedinUrl ? (
-                  <a
-                    href={user.linkedinUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 hover:border-zinc-700 transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <LinkedinIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                      <span className="text-xs font-medium text-zinc-200 truncate">
-                        LinkedIn
-                      </span>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-300 shrink-0" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsProfileModalOpen(true)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/40 border border-dashed border-zinc-800 hover:border-zinc-700 transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <LinkedinIcon className="w-4 h-4 text-zinc-600 shrink-0" />
-                      <span className="text-xs text-zinc-500">+ Adicionar LinkedIn</span>
-                    </div>
-                  </button>
-                )}
-
-                {/* GitHub */}
-                {user.githubUrl ? (
-                  <a
-                    href={user.githubUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 hover:border-zinc-700 transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <GithubIcon className="w-4 h-4 text-zinc-100 shrink-0" />
-                      <span className="text-xs font-medium text-zinc-200 truncate">
-                        GitHub
-                      </span>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-300 shrink-0" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsProfileModalOpen(true)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/40 border border-dashed border-zinc-800 hover:border-zinc-700 transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <GithubIcon className="w-4 h-4 text-zinc-600 shrink-0" />
-                      <span className="text-xs text-zinc-500">+ Adicionar GitHub</span>
-                    </div>
-                  </button>
-                )}
-
-                {/* Website */}
-                {user.websiteUrl ? (
-                  <a
-                    href={user.websiteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 hover:border-zinc-700 transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span className="text-xs font-medium text-zinc-200 truncate">
-                        Site
-                      </span>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-300 shrink-0" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsProfileModalOpen(true)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/40 border border-dashed border-zinc-800 hover:border-zinc-700 transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Globe className="w-4 h-4 text-zinc-600 shrink-0" />
-                      <span className="text-xs text-zinc-500">+ Adicionar Site</span>
-                    </div>
-                  </button>
-                )}
-              </div>
+            ))}
+          </div>
+        ) : posts.length === 0 ? (
+          <div className="py-16 text-center space-y-4 border-b border-[#1c1c1f]">
+            <p className="text-lg font-semibold text-white">
+              {isFiltering
+                ? "Nenhum artigo corresponde aos filtros atuais."
+                : "Nenhum artigo publicado ainda."}
+            </p>
+            <p className="text-sm text-neutral-400 max-w-md mx-auto">
+              {isFiltering
+                ? "Tente buscar por outro termo ou limpe os filtros para ver todo o acervo."
+                : isCreator
+                ? "Comece publicando seu primeiro artigo para inaugurar o Matias.log."
+                : "Em breve novos artigos e notas técnicas estarão disponíveis aqui."}
+            </p>
+            <div className="pt-2 flex items-center justify-center gap-3">
+              {isFiltering && (
+                <Button variant="outline" size="sm" onClick={clearAllFilters}>
+                  Limpar filtros
+                </Button>
+              )}
+              {isCreator && (
+                <Link
+                  href="/escrever"
+                  className="bg-accent font-mono text-xs font-semibold uppercase tracking-[0.12em] px-5 py-2.5 rounded-[2px] inline-flex items-center gap-2"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Publicar primeiro artigo</span>
+                </Link>
+              )}
             </div>
           </div>
+        ) : (
+          <div>
+            {posts.map((post) => (
+              <PostRow
+                key={post.id}
+                post={post}
+                searchQuery={debouncedQuery}
+                isCreator={isCreator}
+                onTagClick={(tag) => setSelectedTag(tag)}
+                onLikeChange={handleLikeChange}
+              />
+            ))}
 
-          {/* Account Details & Metadata Card */}
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-6 flex flex-col justify-between gap-6">
-            <div className="space-y-4">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Informações da Conta
-              </h3>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <span className="text-zinc-500 block">Identificador Único (UUID)</span>
-                  <span className="font-mono text-zinc-300 text-[11px] break-all">
-                    {user.id}
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-zinc-500 block">Cadastrado em</span>
-                  <span className="text-zinc-300">
-                    {new Date(user.createdAt).toLocaleDateString("pt-BR", {
-                      day: "2-digit",
-                      month: "long",
-                      year: "numeric",
-                    })}
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-zinc-500 block">Status de Recrutamento</span>
-                  <span className="text-zinc-300">
-                    Mapeado como: <strong className="text-white">{user.occupation}</strong>
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={signOut}
-              className="w-full text-zinc-400 hover:text-zinc-100"
+            {/* Infinite Scroll Sentinel & Status */}
+            <div
+              ref={loadMoreSentinelRef}
+              aria-live="polite"
+              className="pt-8"
             >
-              Desconectar
-            </Button>
+              {loadingMore && (
+                <div className="space-y-6">
+                  <div className="py-6 border-b border-[#1c1c1f] space-y-3">
+                    <div className="h-3 w-40 bg-[#121216] animate-pulse" />
+                    <div className="h-6 w-2/3 bg-[#141418] animate-pulse" />
+                    <div className="h-4 w-full max-w-xl bg-[#0e0e12] animate-pulse" />
+                  </div>
+                  <div className="flex items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-neutral-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                    <span>Carregando mais artigos...</span>
+                  </div>
+                </div>
+              )}
+
+              {loadMoreError && !loadingMore && (
+                <div className="p-4 rounded-[2px] border border-[#9F1239]/40 bg-[#9F1239]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <span className="text-xs text-rose-200">{loadMoreError}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleLoadMore}
+                  >
+                    Tentar novamente
+                  </Button>
+                </div>
+              )}
+
+              {!hasMore && !loadingMore && posts.length > 0 && (
+                <p className="text-center font-mono text-[11px] uppercase tracking-[0.12em] text-neutral-600 pt-2">
+                  Fim da lista · {posts.length}{" "}
+                  {posts.length === 1 ? "artigo exibido" : "artigos exibidos"}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-
-        <ProfileModal
-          isOpen={isProfileModalOpen}
-          onClose={() => setIsProfileModalOpen(false)}
-        />
-      </div>
-    );
-  }
-
-  // LOGGED-OUT STATE
-  return (
-    <div className="flex-1 flex items-center justify-center p-4 sm:p-6 my-auto">
-      <div className="w-full max-w-md bg-zinc-900/80 border border-zinc-800 rounded-3xl p-8 sm:p-10 shadow-2xl space-y-8 text-center">
-        {/* Header Icon */}
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-zinc-800 border border-zinc-700/80 flex items-center justify-center shadow-inner">
-          <Sparkles className="w-7 h-7 text-white" />
-        </div>
-
-        {/* Title & Description */}
-        <div className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Acesse sua Conta
-          </h1>
-          <p className="text-sm text-zinc-400 max-w-xs mx-auto">
-            Entre com sua conta Google para gerenciar seu perfil e conectar-se à rede de recrutadores.
-          </p>
-        </div>
-
-        {/* Google Login Action */}
-        <div className="space-y-4">
-          <GoogleLoginButton onClick={signInWithGoogle} size="lg" />
-          <p className="text-[11px] text-zinc-500">
-            Autenticação segura via Google OAuth 2.0.
-          </p>
-        </div>
-
-        {/* Features Checklist */}
-        <div className="pt-6 border-t border-zinc-800/80 space-y-2.5 text-left text-xs text-zinc-400">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Cadastro simplificado com nome, cargo e empresa</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Foto de perfil com suporte a PNG, JPG e JPEG</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Mapeamento de cargos para insights de recrutamento</span>
-          </div>
-        </div>
-      </div>
+        )}
+      </section>
     </div>
+  );
+}
+
+export default function BlogHomePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="w-full max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-12 py-16">
+          <div className="h-16 w-64 bg-[#0a0a0c] animate-pulse" />
+        </div>
+      }
+    >
+      <BlogHomeContent />
+    </Suspense>
   );
 }
