@@ -80,6 +80,14 @@ export interface PostAnalyticsResult {
   timeline: PostActivityEvent[];
 }
 
+export interface SlugResolutionResult {
+  baseSlug: string;
+  slug: string;
+  hasConflict: boolean;
+  existingCount: number;
+  nextNumber: number | null;
+}
+
 function toUserSnapshot(user: UserEntity): PostAuthorSnapshot {
   return {
     id: user.id,
@@ -109,10 +117,50 @@ export class PostRepository {
     } as PostEntity;
   }
 
+  /**
+   * Hydrates posts with live author snapshots from the `users` collection so profile
+   * photo or name changes reflect immediately everywhere without stale snapshots.
+   */
+  public async hydratePostsWithLiveAuthors(posts: PostEntity[]): Promise<PostEntity[]> {
+    if (posts.length === 0) return posts;
+    const authorIds = posts.map((p) => p.authorId || p.author?.id).filter(Boolean);
+    const usersMap = await userRepository.findByIds(authorIds);
+
+    return posts.map((post) => {
+      const authorId = post.authorId || post.author?.id;
+      const liveUser = authorId ? usersMap.get(authorId) : undefined;
+      if (!liveUser) return post;
+      return {
+        ...post,
+        author: toUserSnapshot(liveUser),
+      };
+    });
+  }
+
+  /**
+   * Propagates updated author profile data into stored post documents.
+   */
+  public async syncAuthorSnapshot(user: UserEntity): Promise<void> {
+    const snap = await this.collection.where("authorId", "==", user.id).get();
+    if (snap.empty) return;
+
+    const snapshot = toUserSnapshot(user);
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const batch = firestoreDb.batch();
+      snap.docs.slice(i, i + 450).forEach((doc) => {
+        batch.update(doc.ref, { author: snapshot });
+      });
+      await batch.commit();
+    }
+  }
+
   public async findById(id: string): Promise<PostEntity | null> {
     const doc = await this.collection.doc(id).get();
     if (!doc.exists) return null;
-    return this.hydratePost(doc.id, doc.data() || {});
+    const [hydrated] = await this.hydratePostsWithLiveAuthors([
+      this.hydratePost(doc.id, doc.data() || {}),
+    ]);
+    return hydrated;
   }
 
   public async findBySlug(slug: string): Promise<PostEntity | null> {
@@ -123,7 +171,27 @@ export class PostRepository {
 
     if (snapshot.empty) return null;
     const doc = snapshot.docs[0];
-    return this.hydratePost(doc.id, doc.data());
+    const [hydrated] = await this.hydratePostsWithLiveAuthors([
+      this.hydratePost(doc.id, doc.data()),
+    ]);
+    return hydrated;
+  }
+
+  public async findByAuthorAndSlug(
+    authorId: string,
+    slug: string
+  ): Promise<PostEntity | null> {
+    const snapshot = await this.collection
+      .where("authorId", "==", authorId)
+      .get();
+
+    const matchedDoc = snapshot.docs.find((doc) => doc.data().slug === slug);
+    if (!matchedDoc) return null;
+
+    const [hydrated] = await this.hydratePostsWithLiveAuthors([
+      this.hydratePost(matchedDoc.id, matchedDoc.data()),
+    ]);
+    return hydrated;
   }
 
   public async findByIdOrSlug(idOrSlug: string): Promise<PostEntity | null> {
@@ -132,20 +200,56 @@ export class PostRepository {
     return this.findBySlug(idOrSlug);
   }
 
-  public async ensureUniqueSlug(baseSlug: string, excludePostId?: string): Promise<string> {
-    let candidate = baseSlug;
-    let suffix = 2;
+  /**
+   * Resolves a unique slug scoped to an author.
+   * First post with a title gets `primeiro-post`; duplicates become `primeiro-post2`, `primeiro-post3`, etc.
+   */
+  public async resolveUniqueSlugForAuthor(
+    authorId: string,
+    baseSlug: string,
+    excludePostId?: string
+  ): Promise<SlugResolutionResult> {
+    const snapshot = await this.collection
+      .where("authorId", "==", authorId)
+      .get();
 
-    while (suffix <= 50) {
-      const existing = await this.findBySlug(candidate);
-      if (!existing || existing.id === excludePostId) {
-        return candidate;
+    const authorSlugs = new Set<string>();
+    let existingCount = 0;
+    const escapedBase = baseSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sameBaseRegex = new RegExp(`^${escapedBase}(\\d+)?$`);
+
+    for (const doc of snapshot.docs) {
+      if (excludePostId && doc.id === excludePostId) continue;
+      const docSlug = String(doc.data().slug || "");
+      if (!docSlug) continue;
+      authorSlugs.add(docSlug);
+      if (sameBaseRegex.test(docSlug)) {
+        existingCount++;
       }
-      candidate = `${baseSlug}-${suffix}`;
+    }
+
+    if (!authorSlugs.has(baseSlug)) {
+      return {
+        baseSlug,
+        slug: baseSlug,
+        hasConflict: false,
+        existingCount,
+        nextNumber: null,
+      };
+    }
+
+    let suffix = 2;
+    while (authorSlugs.has(`${baseSlug}${suffix}`)) {
       suffix++;
     }
 
-    return `${baseSlug}-${Date.now().toString(36)}`;
+    return {
+      baseSlug,
+      slug: `${baseSlug}${suffix}`,
+      hasConflict: true,
+      existingCount,
+      nextNumber: suffix,
+    };
   }
 
   public async create(post: PostEntity): Promise<PostEntity> {
@@ -160,7 +264,10 @@ export class PostRepository {
 
     await docRef.update(updates);
     const refreshed = await docRef.get();
-    return this.hydratePost(refreshed.id, refreshed.data() || {});
+    const [hydrated] = await this.hydratePostsWithLiveAuthors([
+      this.hydratePost(refreshed.id, refreshed.data() || {}),
+    ]);
+    return hydrated;
   }
 
   public async delete(id: string): Promise<boolean> {
@@ -181,7 +288,6 @@ export class PostRepository {
       docRef,
     ];
 
-    // Commit in chunks of 450 to stay well within Firestore's 500-op batch limit
     for (let i = 0; i < refsToDelete.length; i += 450) {
       const batch = firestoreDb.batch();
       refsToDelete.slice(i, i + 450).forEach((ref) => batch.delete(ref));
@@ -350,7 +456,16 @@ export class PostRepository {
 
     const total = scored.length;
     const offset = (page - 1) * limit;
-    const pagedItems = scored.slice(offset, offset + limit);
+    const pagedSlice = scored.slice(offset, offset + limit);
+
+    // Hydrate only the returned page with live author photos/profiles
+    const hydratedPosts = await this.hydratePostsWithLiveAuthors(
+      pagedSlice.map((entry) => entry.post)
+    );
+    const pagedItems: ScoredPostItem[] = pagedSlice.map((entry, idx) => ({
+      ...entry,
+      post: hydratedPosts[idx],
+    }));
 
     return {
       items: pagedItems,
@@ -375,11 +490,11 @@ export class PostRepository {
       published.filter((p) => p.id !== params.excludeId) :
       published;
 
-    const mostRecent = [...candidates]
+    const rawRecent = [...candidates]
       .sort((a, b) => this.getEffectiveTimestamp(b) - this.getEffectiveTimestamp(a))
       .slice(0, limit);
 
-    const mostRelevant = [...candidates]
+    const rawRelevant = [...candidates]
       .sort((a, b) => {
         if (params.referencePost) {
           const simDiff =
@@ -394,6 +509,11 @@ export class PostRepository {
       })
       .slice(0, limit);
 
+    const [mostRelevant, mostRecent] = await Promise.all([
+      this.hydratePostsWithLiveAuthors(rawRelevant),
+      this.hydratePostsWithLiveAuthors(rawRecent),
+    ]);
+
     return { mostRelevant, mostRecent };
   }
 
@@ -402,13 +522,15 @@ export class PostRepository {
     summary: CreatorDashboardSummary;
   }> {
     const snap = await this.collection.get();
-    const posts = snap.docs
+    const rawPosts = snap.docs
       .map((doc) => this.hydratePost(doc.id, doc.data()))
       .sort((a, b) => {
         const bTime = Date.parse(b.updatedAt || b.createdAt) || 0;
         const aTime = Date.parse(a.updatedAt || a.createdAt) || 0;
         return bTime - aTime;
       });
+
+    const posts = await this.hydratePostsWithLiveAuthors(rawPosts);
 
     const summary: CreatorDashboardSummary = {
       totalPosts: posts.length,
@@ -434,13 +556,27 @@ export class PostRepository {
       postRef.collection("comments").orderBy("createdAt", "desc").get(),
     ]);
 
-    const userCache = new Map<string, PostAuthorSnapshot>();
-    const resolveSnapshot = async (
+    // Collect all referenced user IDs and fetch their LIVE profile data in one batch
+    const allUserIds: string[] = [];
+    viewsSnap.docs.forEach((doc) => allUserIds.push(String(doc.data().userId || doc.id)));
+    likesSnap.docs.forEach((doc) => allUserIds.push(String(doc.data().userId || doc.id)));
+    commentsSnap.docs.forEach((doc) => {
+      const data = doc.data();
+      if (data.authorId) allUserIds.push(String(data.authorId));
+    });
+
+    const liveUsersMap = await userRepository.findByIds(allUserIds);
+
+    const resolveLiveSnapshot = (
       userId: string,
       embedded?: Partial<PostAuthorSnapshot>
-    ): Promise<PostAuthorSnapshot> => {
+    ): PostAuthorSnapshot => {
+      const liveUser = liveUsersMap.get(userId);
+      if (liveUser) {
+        return toUserSnapshot(liveUser);
+      }
       if (embedded && embedded.firstName) {
-        const snap: PostAuthorSnapshot = {
+        return {
           id: userId,
           firstName: embedded.firstName,
           lastName: embedded.lastName || "",
@@ -449,62 +585,57 @@ export class PostRepository {
           company: embedded.company,
           role: resolveUserRole(userId),
         };
-        userCache.set(userId, snap);
-        return snap;
       }
-
-      const cached = userCache.get(userId);
-      if (cached) return cached;
-
-      const user = await userRepository.findById(userId);
-      const fallback: PostAuthorSnapshot = user ?
-        toUserSnapshot(user) :
-        {
-          id: userId,
-          firstName: "Leitor",
-          lastName: "",
-          photoUrl: "",
-          occupation: "",
-          role: resolveUserRole(userId),
-        };
-      userCache.set(userId, fallback);
-      return fallback;
+      return {
+        id: userId,
+        firstName: "Leitor",
+        lastName: "",
+        photoUrl: "",
+        occupation: "",
+        role: resolveUserRole(userId),
+      };
     };
 
-    const viewers: PostViewerRecord[] = await Promise.all(
-      viewsSnap.docs.map(async (doc) => {
-        const data = doc.data();
-        const userId = String(data.userId || doc.id);
-        const user = await resolveSnapshot(userId, data.user);
-        return {
-          userId,
-          user,
-          viewCount: typeof data.viewCount === "number" ? data.viewCount : 1,
-          firstViewedAt: String(data.firstViewedAt || data.lastViewedAt || ""),
-          lastViewedAt: String(data.lastViewedAt || data.firstViewedAt || ""),
-        };
-      })
-    );
+    const viewers: PostViewerRecord[] = viewsSnap.docs.map((doc) => {
+      const data = doc.data();
+      const userId = String(data.userId || doc.id);
+      return {
+        userId,
+        user: resolveLiveSnapshot(userId, data.user),
+        viewCount: typeof data.viewCount === "number" ? data.viewCount : 1,
+        firstViewedAt: String(data.firstViewedAt || data.lastViewedAt || ""),
+        lastViewedAt: String(data.lastViewedAt || data.firstViewedAt || ""),
+      };
+    });
     viewers.sort((a, b) => Date.parse(b.lastViewedAt) - Date.parse(a.lastViewedAt));
 
-    const likers: PostLikerRecord[] = await Promise.all(
-      likesSnap.docs.map(async (doc) => {
-        const data = doc.data();
-        const userId = String(data.userId || doc.id);
-        const user = await resolveSnapshot(userId, data.user);
-        return {
-          userId,
-          user,
-          createdAt: String(data.createdAt || ""),
-        };
-      })
-    );
+    const likers: PostLikerRecord[] = likesSnap.docs.map((doc) => {
+      const data = doc.data();
+      const userId = String(data.userId || doc.id);
+      return {
+        userId,
+        user: resolveLiveSnapshot(userId, data.user),
+        createdAt: String(data.createdAt || ""),
+      };
+    });
     likers.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
-    const comments: CommentEntity[] = commentsSnap.docs.map((doc) => ({
-      ...doc.data(),
-      id: doc.id,
-    })) as CommentEntity[];
+    const comments: CommentEntity[] = commentsSnap.docs.map((doc) => {
+      const raw = { ...doc.data(), id: doc.id } as CommentEntity;
+      const liveSnapshot = resolveLiveSnapshot(raw.authorId, raw.author);
+      return {
+        ...raw,
+        author: {
+          id: liveSnapshot.id,
+          firstName: liveSnapshot.firstName,
+          lastName: liveSnapshot.lastName,
+          photoUrl: liveSnapshot.photoUrl,
+          occupation: liveSnapshot.occupation,
+          company: liveSnapshot.company || raw.author?.company || "",
+          role: liveSnapshot.role,
+        },
+      };
+    });
 
     const loggedViewsTotal = viewers.reduce((acc, v) => acc + v.viewCount, 0);
     const anonymousViewsCount = Math.max(0, post.viewsCount - loggedViewsTotal);

@@ -28,6 +28,7 @@ import {
 } from "@/types/post.types";
 import { UserRole } from "@/types/user.types";
 import { formatEditorialDate, formatRelativeTime } from "@/lib/format";
+import { getPostPath } from "@/lib/post-url";
 import { UserAvatar } from "@/components/profile/UserAvatar";
 import { UserProfileModal } from "@/components/profile/UserProfileModal";
 import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
@@ -495,7 +496,7 @@ export default function MyArticlesDashboardPage() {
               <div className="flex items-start gap-4 min-w-0 flex-1">
                 {post.coverImageUrl && (
                   <Link
-                    href={`/post/${post.slug}`}
+                    href={getPostPath(post)}
                     className="hidden sm:block w-28 aspect-[16/10] rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] overflow-hidden shrink-0"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -525,13 +526,13 @@ export default function MyArticlesDashboardPage() {
 
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/post/${post.slug}`}
+                      href={getPostPath(post)}
                       className="text-lg sm:text-xl font-semibold text-white hover:text-[#E11D48] transition-colors truncate"
                     >
                       {post.title}
                     </Link>
                     <Link
-                      href={`/post/${post.slug}`}
+                      href={getPostPath(post)}
                       aria-label={`Abrir ${post.title}`}
                       className="text-neutral-500 hover:text-white shrink-0"
                     >

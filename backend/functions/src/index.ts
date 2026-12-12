@@ -87,6 +87,9 @@ app.get(
   requireCreator,
   (req, res) => postController.getCreatorDashboard(req, res),
 );
+app.get("/posts/check-slug", authMiddleware, requireCreator, (req, res) =>
+  postController.checkSlug(req, res),
+);
 app.post("/posts/upload-image", authMiddleware, requireCreator, (req, res) =>
   postController.uploadImage(req, res),
 );
@@ -109,7 +112,17 @@ app.delete("/posts/:id", authMiddleware, requireCreator, (req, res) =>
   postController.deletePost(req, res),
 );
 
-// Individual Post & Interactions
+// Individual Post & Interactions (canonical authorId + slug routes & legacy idOrSlug routes)
+app.get(
+  "/posts/by-author/:authorId/:slug/recommendations",
+  optionalAuthMiddleware,
+  (req, res) => postController.getPostRecommendationsByAuthorAndSlug(req, res),
+);
+app.get(
+  "/posts/by-author/:authorId/:slug",
+  optionalAuthMiddleware,
+  (req, res) => postController.getPostByAuthorAndSlug(req, res),
+);
 app.get(
   "/posts/:idOrSlug/recommendations",
   optionalAuthMiddleware,

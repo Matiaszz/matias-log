@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUpRight, MessageSquare, PenLine } from "lucide-react";
 import { PostSummary } from "@/types/post.types";
 import { formatEditorialDate } from "@/lib/format";
+import { getPostPath } from "@/lib/post-url";
 import { LikeButton } from "@/components/blog/LikeButton";
 import { Badge } from "@/components/ui/Badge";
 
@@ -52,6 +53,7 @@ export function PostRow({
   onLikeChange,
 }: PostRowProps) {
   const previewText = post.matchSnippet || post.excerpt;
+  const postPath = getPostPath(post);
 
   return (
     <article className="article-row border-b border-[#1c1c1f] py-8 sm:py-9">
@@ -91,7 +93,7 @@ export function PostRow({
 
           {/* Title & Excerpt */}
           <Link
-            href={`/post/${post.slug}`}
+            href={postPath}
             className="block group space-y-2 focus-visible:outline-none"
           >
             <h3 className="article-title text-xl sm:text-2xl font-bold text-[#F5F5F5] tracking-tight leading-snug transition-colors flex items-start gap-2">
@@ -128,7 +130,7 @@ export function PostRow({
                     onChange={(next) => onLikeChange?.(post.id, next)}
                   />
                   <Link
-                    href={`/post/${post.slug}#comentarios`}
+                    href={`${postPath}#comentarios`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-white/[0.10] font-mono text-[11px] text-neutral-400 hover:text-white hover:border-white/30 transition-colors"
                     aria-label={`${post.commentsCount} comentários`}
                   >
@@ -154,7 +156,7 @@ export function PostRow({
         {/* Optional Editorial Cover Thumbnail — Zero Hover Image Transform */}
         {post.coverImageUrl && (
           <Link
-            href={`/post/${post.slug}`}
+            href={postPath}
             className="block rounded-[2px] border border-[#1c1c1f] bg-[#0a0a0c] overflow-hidden aspect-[16/10] w-full"
             aria-label={`Ler ${post.title}`}
           >

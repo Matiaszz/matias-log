@@ -267,6 +267,117 @@ export class PostController {
   }
 
   /**
+   * Checks whether a title's generated slug conflicts with another post by this author.
+   * Endpoint: GET /posts/check-slug?title=...&excludeId=...
+   */
+  public async checkSlug(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const creator = req.currentUser;
+    if (!creator || !isCreatorUser(creator.id)) {
+      sendError(res, ErrorCode.FORBIDDEN, req.path, {
+        message: "Apenas o autor do blog pode verificar slugs.",
+      });
+      return;
+    }
+
+    const title = typeof req.query.title === "string" ? req.query.title.trim() : "";
+    const excludeId = typeof req.query.excludeId === "string" ? req.query.excludeId.trim() : undefined;
+
+    if (title.length < 3) {
+      sendSuccess(res, {
+        baseSlug: "",
+        slug: "",
+        authorId: creator.id,
+        urlPath: "",
+        hasConflict: false,
+        existingCount: 0,
+        nextNumber: null,
+      });
+      return;
+    }
+
+    const baseSlug = generateSlug(title);
+    const resolution = await postRepository.resolveUniqueSlugForAuthor(
+      creator.id,
+      baseSlug,
+      excludeId || undefined
+    );
+
+    sendSuccess(res, {
+      ...resolution,
+      authorId: creator.id,
+      urlPath: `/post/${creator.id}/${resolution.slug}`,
+    });
+  }
+
+  /**
+   * Get single post by authorId + slug.
+   * Endpoint: GET /posts/by-author/:authorId/:slug
+   */
+  public async getPostByAuthorAndSlug(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const authorId = String(req.params.authorId || "").trim();
+    const slug = String(req.params.slug || "").trim();
+
+    if (!authorId || !slug) {
+      sendError(res, ErrorCode.BAD_REQUEST, req.path, {
+        message: "Artigo inválido.",
+      });
+      return;
+    }
+
+    const post = await postRepository.findByAuthorAndSlug(authorId, slug);
+    const viewerIsCreator = isCreatorUser(req.currentUser?.id);
+
+    if (!post || (post.status !== "published" && !viewerIsCreator)) {
+      sendError(res, ErrorCode.NOT_FOUND, req.path, {
+        message: "Artigo não encontrado.",
+      });
+      return;
+    }
+
+    const likedSet = await postRepository.getLikedPostIds([post.id], req.currentUser?.id);
+    sendSuccess(res, toPostDetailDto(post, { likedByMe: likedSet.has(post.id) }));
+  }
+
+  /**
+   * Returns recommendations tailored to a post identified by authorId + slug.
+   * Endpoint: GET /posts/by-author/:authorId/:slug/recommendations
+   */
+  public async getPostRecommendationsByAuthorAndSlug(
+    req: AuthenticatedRequest,
+    res: Response
+  ): Promise<void> {
+    const authorId = String(req.params.authorId || "").trim();
+    const slug = String(req.params.slug || "").trim();
+    const limit = typeof req.query.limit === "string" ? Number.parseInt(req.query.limit, 10) || 3 : 3;
+
+    const post = await postRepository.findByAuthorAndSlug(authorId, slug);
+    if (!post) {
+      sendError(res, ErrorCode.NOT_FOUND, req.path, {
+        message: "Artigo não encontrado.",
+      });
+      return;
+    }
+
+    const { mostRelevant, mostRecent } = await postRepository.getRecommendations({
+      limit,
+      excludeId: post.id,
+      referencePost: post,
+    });
+
+    const allIds = [...mostRelevant, ...mostRecent].map((p) => p.id);
+    const likedSet = await postRepository.getLikedPostIds(allIds, req.currentUser?.id);
+
+    sendSuccess(res, {
+      mostRelevant: mostRelevant.map((p) =>
+        toPostSummaryDto(p, { likedByMe: likedSet.has(p.id) })
+      ),
+      mostRecent: mostRecent.map((p) =>
+        toPostSummaryDto(p, { likedByMe: likedSet.has(p.id) })
+      ),
+    });
+  }
+
+  /**
    * Get single post by ID or slug.
    * Endpoint: GET /posts/:idOrSlug
    */
@@ -378,7 +489,11 @@ export class PostController {
     const publishedAt = status === "published" ? now : null;
     const excerpt = buildExcerpt(content, subtitle, body.excerpt);
     const readingTimeMinutes = calculateReadingTime(content);
-    const slug = await postRepository.ensureUniqueSlug(generateSlug(title));
+    const slugResolution = await postRepository.resolveUniqueSlugForAuthor(
+      creator.id,
+      generateSlug(title)
+    );
+    const slug = slugResolution.slug;
     const { searchTokens, searchIndex } = buildPostSearchData({
       title,
       subtitle,
@@ -507,7 +622,11 @@ export class PostController {
 
     const nextSlug =
       body.title !== undefined && title !== existing.title ?
-        await postRepository.ensureUniqueSlug(generateSlug(title), existing.id) :
+        (await postRepository.resolveUniqueSlugForAuthor(
+          creator.id,
+          generateSlug(title),
+          existing.id
+        )).slug :
         existing.slug;
 
     const { searchTokens, searchIndex } = buildPostSearchData({

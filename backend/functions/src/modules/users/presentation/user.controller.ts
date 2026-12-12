@@ -10,6 +10,7 @@ import { UserRole } from "../domain/user-role.enum";
 import { toUserResponseDto } from "../dto/user-response.dto";
 import { GoogleLoginDto } from "../dto/google-login.dto";
 import { UpdateProfileDto } from "../dto/update-profile.dto";
+import { postRepository } from "../../posts/repositories/post.repository";
 
 export class UserController {
   /**
@@ -161,6 +162,9 @@ export class UserController {
       });
       return;
     }
+
+    // Propagate updated name/photo/occupation snapshot to authored posts
+    await postRepository.syncAuthorSnapshot(updatedUser).catch(() => undefined);
 
     sendSuccess(res, toUserResponseDto(updatedUser));
   }

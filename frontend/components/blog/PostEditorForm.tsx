@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   Bold,
   Code,
@@ -34,7 +35,9 @@ import {
   ImageUploadPurpose,
   PostDetail,
   PostStatus,
+  SlugCheckResponse,
 } from "@/types/post.types";
+import { getPostPath } from "@/lib/post-url";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -84,7 +87,7 @@ function estimateReadingMinutes(markdown: string): number {
 
 export function PostEditorForm({ initialPost }: PostEditorFormProps) {
   const router = useRouter();
-  const { getFreshIdToken } = useAuth();
+  const { idToken, getFreshIdToken } = useAuth();
   const isEditing = Boolean(initialPost);
 
   const [title, setTitle] = useState(initialPost?.title || "");
@@ -113,7 +116,29 @@ export function PostEditorForm({ initialPost }: PostEditorFormProps) {
   const [isBannerDragging, setIsBannerDragging] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [slugCheck, setSlugCheck] = useState<SlugCheckResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Live duplicate-title / slug conflict check for this author
+  useEffect(() => {
+    const trimmed = title.trim();
+    if (trimmed.length < 3 || !idToken) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const res = await postService.checkSlug(trimmed, idToken, initialPost?.id);
+      if (!cancelled && res.success && res.data) {
+        setSlugCheck(res.data);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [title, idToken, initialPost?.id]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
@@ -334,7 +359,7 @@ export function PostEditorForm({ initialPost }: PostEditorFormProps) {
       if (targetStatus === "hidden") {
         router.push("/meus-artigos");
       } else {
-        router.push(`/post/${res.data.slug}`);
+        router.push(getPostPath(res.data));
       }
       router.refresh();
     } else {
@@ -367,7 +392,7 @@ export function PostEditorForm({ initialPost }: PostEditorFormProps) {
         <div className="space-y-1">
           <div className="flex items-center gap-4">
             <Link
-              href={initialPost ? `/post/${initialPost.slug}` : "/meus-artigos"}
+              href={initialPost ? getPostPath(initialPost) : "/meus-artigos"}
               className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-neutral-400 hover:text-white transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -466,6 +491,31 @@ export function PostEditorForm({ initialPost }: PostEditorFormProps) {
               aria-label="Título do artigo"
               className="w-full bg-transparent border-b border-[#1c1c1f] focus:border-white/40 pb-3 text-2xl sm:text-4xl font-bold tracking-tight text-white placeholder:text-neutral-600 focus:outline-none transition-colors"
             />
+            {title.trim().length >= 3 && slugCheck && slugCheck.slug && (
+              <div className="space-y-2">
+                <p className="font-mono text-[11px] text-neutral-500 truncate">
+                  URL: <span className="text-neutral-300">{slugCheck.urlPath}</span>
+                </p>
+                {slugCheck.hasConflict && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-[2px] border border-amber-700/50 bg-amber-950/30 text-amber-200 text-xs flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">
+                        Já existe um artigo seu com este título.
+                      </p>
+                      <p className="text-amber-200/80">
+                        Para evitar conflito, o endereço será incrementado automaticamente para{" "}
+                        <span className="font-mono text-white">{slugCheck.slug}</span>{" "}
+                        ({slugCheck.urlPath}).
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <input
               type="text"
               value={subtitle}

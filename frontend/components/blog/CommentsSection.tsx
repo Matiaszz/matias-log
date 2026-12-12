@@ -191,6 +191,12 @@ export function CommentsSection({
         <div className="divide-y divide-[#1c1c1f] border-t border-[#1c1c1f]">
           {comments.map((comment) => {
             const commentByCreator = comment.author.role === UserRole.CREATOR;
+            const isOwnComment = Boolean(user && user.id === comment.author.id);
+            const authorPhoto = isOwnComment ? user!.photoUrl : comment.author.photoUrl;
+            const authorFirst = isOwnComment ? user!.firstName : comment.author.firstName;
+            const authorLast = isOwnComment ? user!.lastName : comment.author.lastName;
+            const authorOcc = isOwnComment ? user!.occupation : comment.author.occupation;
+            const authorComp = isOwnComment ? user!.company : comment.author.company;
             return (
               <div key={comment.id} className="py-6 flex items-start gap-3.5">
                 <button
@@ -198,16 +204,16 @@ export function CommentsSection({
                   onClick={() =>
                     setSelectedProfile({
                       userId: comment.author.id,
-                      name: `${comment.author.firstName} ${comment.author.lastName}`.trim(),
+                      name: `${authorFirst} ${authorLast}`.trim(),
                     })
                   }
                   className="mt-0.5 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#9F1239] rounded-[2px]"
-                  aria-label={`Ver perfil de ${comment.author.firstName} ${comment.author.lastName}`}
+                  aria-label={`Ver perfil de ${authorFirst} ${authorLast}`}
                 >
                   <UserAvatar
-                    photoUrl={comment.author.photoUrl}
-                    firstName={comment.author.firstName}
-                    lastName={comment.author.lastName}
+                    photoUrl={authorPhoto}
+                    firstName={authorFirst}
+                    lastName={authorLast}
                     isCreator={commentByCreator}
                     size="sm"
                   />
@@ -220,22 +226,22 @@ export function CommentsSection({
                         onClick={() =>
                           setSelectedProfile({
                             userId: comment.author.id,
-                            name: `${comment.author.firstName} ${comment.author.lastName}`.trim(),
+                            name: `${authorFirst} ${authorLast}`.trim(),
                           })
                         }
                         className="text-sm font-semibold text-white hover:text-[#E11D48] transition-colors cursor-pointer text-left"
                       >
-                        {comment.author.firstName} {comment.author.lastName}
+                        {authorFirst} {authorLast}
                       </button>
                       {commentByCreator && (
                         <Badge variant="accent" size="sm">
                           Autor
                         </Badge>
                       )}
-                      {comment.author.occupation && (
+                      {authorOcc && (
                         <span className="text-xs text-neutral-500">
-                          {comment.author.occupation}
-                          {comment.author.company ? ` · ${comment.author.company}` : ""}
+                          {authorOcc}
+                          {authorComp ? ` · ${authorComp}` : ""}
                         </span>
                       )}
                     </div>

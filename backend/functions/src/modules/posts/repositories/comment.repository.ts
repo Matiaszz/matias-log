@@ -1,4 +1,6 @@
 import { firestoreDb } from "../../../shared/infrastructure/firebaseAdmin";
+import { resolveUserRole } from "../../users/domain/user-role.enum";
+import { userRepository } from "../../users/repositories/user.repository";
 import { CommentEntity } from "../domain/comment.entity";
 import { calculateRelevanceScore } from "../services/relevance.service";
 
@@ -12,10 +14,34 @@ export class CommentRepository {
       .orderBy("createdAt", "asc")
       .get();
 
-    return snapshot.docs.map((doc) => ({
+    const comments = snapshot.docs.map((doc) => ({
       ...doc.data(),
       id: doc.id,
     })) as CommentEntity[];
+
+    if (comments.length === 0) return comments;
+
+    // Hydrate commenter profiles with live data so updated photos/names always show
+    const usersMap = await userRepository.findByIds(
+      comments.map((c) => c.authorId)
+    );
+
+    return comments.map((comment) => {
+      const liveUser = usersMap.get(comment.authorId);
+      if (!liveUser) return comment;
+      return {
+        ...comment,
+        author: {
+          id: liveUser.id,
+          firstName: liveUser.firstName,
+          lastName: liveUser.lastName,
+          photoUrl: liveUser.photoUrl,
+          occupation: liveUser.occupation,
+          company: liveUser.company,
+          role: resolveUserRole(liveUser.id),
+        },
+      };
+    });
   }
 
   public async findById(postId: string, commentId: string): Promise<CommentEntity | null> {

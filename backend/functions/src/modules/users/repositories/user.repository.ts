@@ -35,6 +35,23 @@ export class UserRepository {
     return user;
   }
 
+  public async findByIds(ids: string[]): Promise<Map<string, UserEntity>> {
+    const map = new Map<string, UserEntity>();
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return map;
+
+    const refs = uniqueIds.map((id) => this.collection.doc(id));
+    const docs = await firestoreDb.getAll(...refs);
+
+    for (const doc of docs) {
+      if (doc.exists) {
+        map.set(doc.id, this.hydrateUser(doc.id, doc.data() || {}));
+      }
+    }
+
+    return map;
+  }
+
   public async findById(id: string): Promise<UserEntity | null> {
     const doc = await this.collection.doc(id).get();
 

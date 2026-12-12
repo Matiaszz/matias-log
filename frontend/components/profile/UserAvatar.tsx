@@ -31,7 +31,8 @@ export function UserAvatar({
   className = "",
   onClick,
 }: UserAvatarProps) {
-  const [imageError, setImageError] = useState(false);
+  // Track which specific URL failed so switching to a new photoUrl renders immediately
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const cfg = sizeConfig[size];
 
   const hasRealPhoto =
@@ -40,7 +41,7 @@ export function UserAvatar({
     (photoUrl?.startsWith("http://") ||
       photoUrl?.startsWith("https://") ||
       photoUrl?.startsWith("data:image")) &&
-    !imageError;
+    failedUrl !== photoUrl;
 
   const initials =
     `${firstName ? firstName.charAt(0).toUpperCase() : ""}${
@@ -65,9 +66,10 @@ export function UserAvatar({
         {hasRealPhoto ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            key={photoUrl!}
             src={photoUrl!}
             alt={`${firstName} ${lastName}`.trim() || "Foto de perfil"}
-            onError={() => setImageError(true)}
+            onError={() => setFailedUrl(photoUrl!)}
             className="w-full h-full object-cover"
           />
         ) : (

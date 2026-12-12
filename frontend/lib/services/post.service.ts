@@ -13,6 +13,7 @@ import {
   PostSortBy,
   PostStatus,
   PostSummary,
+  SlugCheckResponse,
   UpdatePostPayload,
 } from "@/types/post.types";
 
@@ -86,6 +87,45 @@ export class PostService {
     idToken?: string | null
   ): Promise<ApiResponse<PostDetail>> {
     return Api.get<PostDetail>(`/posts/${encodeURIComponent(idOrSlug)}`, undefined, {
+      headers: authHeaders(idToken),
+    });
+  }
+
+  public async getPostByAuthorAndSlug(
+    authorId: string,
+    slug: string,
+    idToken?: string | null
+  ): Promise<ApiResponse<PostDetail>> {
+    return Api.get<PostDetail>(
+      `/posts/by-author/${encodeURIComponent(authorId)}/${encodeURIComponent(slug)}`,
+      undefined,
+      { headers: authHeaders(idToken) }
+    );
+  }
+
+  public async getPostRecommendationsByAuthorAndSlug(
+    authorId: string,
+    slug: string,
+    limit = 3,
+    idToken?: string | null
+  ): Promise<ApiResponse<PostRecommendationsResponse>> {
+    return Api.get<PostRecommendationsResponse>(
+      `/posts/by-author/${encodeURIComponent(authorId)}/${encodeURIComponent(slug)}/recommendations`,
+      undefined,
+      {
+        params: { limit },
+        headers: authHeaders(idToken),
+      }
+    );
+  }
+
+  public async checkSlug(
+    title: string,
+    idToken: string,
+    excludeId?: string
+  ): Promise<ApiResponse<SlugCheckResponse>> {
+    return Api.get<SlugCheckResponse>("/posts/check-slug", undefined, {
+      params: { title, excludeId },
       headers: authHeaders(idToken),
     });
   }

@@ -170,3 +170,13 @@ export interface PostAnalyticsResponse {
   anonymousViewsCount: number;
   timeline: PostActivityEvent[];
 }
+
+export interface SlugCheckResponse {
+  baseSlug: string;
+  slug: string;
+  authorId: string;
+  urlPath: string;
+  hasConflict: boolean;
+  existingCount: number;
+  nextNumber: number | null;
+}

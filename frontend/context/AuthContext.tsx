@@ -227,7 +227,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             `pictures/${pendingGoogleUser.firebaseUid}/profilePicture.${ext}`
           );
           await uploadBytes(storageRef, data.photoFile, { contentType: mimeType });
-          chosenPhotoUrl = await getDownloadURL(storageRef);
+          const rawUrl = await getDownloadURL(storageRef);
+          chosenPhotoUrl = `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
         }
       }
 
@@ -320,7 +321,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const storageRef = ref(storage, `pictures/${firebaseUser.uid}/profilePicture.${ext}`);
 
       await uploadBytes(storageRef, file, { contentType: mimeType });
-      const downloadUrl = await getDownloadURL(storageRef);
+      const rawUrl = await getDownloadURL(storageRef);
+      const downloadUrl = `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
 
       const res = await userService.updateProfile({ photoUrl: downloadUrl }, token);
 

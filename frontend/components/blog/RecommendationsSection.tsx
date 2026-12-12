@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUpRight, Heart, MessageSquare } from "lucide-react";
 import { PostSummary } from "@/types/post.types";
 import { formatEditorialDate } from "@/lib/format";
+import { getPostPath } from "@/lib/post-url";
 
 interface RecommendationsSectionProps {
   id?: string;
@@ -93,7 +94,7 @@ export function RecommendationsSection({
           {activePosts.map((post, idx) => (
             <Link
               key={post.id}
-              href={`/post/${post.slug}`}
+              href={getPostPath(post)}
               className="article-row group bg-[#050505] hover:bg-[#0a0a0c] p-6 flex flex-col justify-between gap-6 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#9F1239]"
             >
               <div className="space-y-3.5">

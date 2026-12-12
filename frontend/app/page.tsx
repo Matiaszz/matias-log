@@ -22,6 +22,7 @@ import {
   PostSummary,
 } from "@/types/post.types";
 import { formatEditorialDate } from "@/lib/format";
+import { getPostPath } from "@/lib/post-url";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { RecommendationsSection } from "@/components/blog/RecommendationsSection";
 import { PostRow } from "@/components/blog/PostRow";
@@ -388,7 +389,7 @@ function BlogHomeContent() {
       {leadPost && !loadingPosts && (
         <section className="border-t border-[#1c1c1f] py-12 lg:py-14">
           <Link
-            href={`/post/${leadPost.slug}`}
+            href={getPostPath(leadPost)}
             className="article-row group grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-12 items-center"
           >
             <div className="space-y-4">
