@@ -79,7 +79,7 @@ export class ApiClient {
       ...customHeaders,
     };
 
-    if (body instanceof FormData) {
+    if (body instanceof FormData || requestBody === undefined) {
       delete headers["Content-Type"];
     }
 

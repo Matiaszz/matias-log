@@ -24,6 +24,8 @@ const app = express();
 
 const allowedOrigins = [
   "https://log.allanmatias.com",
+  "https://www.log.allanmatias.com",
+  "https://matias-log.vercel.app",
   "https://allanmatias.com",
   "https://www.allanmatias.com",
   "https://allanmatias.vercel.app",
@@ -33,18 +35,22 @@ const allowedOrigins = [
   "http://127.0.0.1:3001",
 ];
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error("Blocked."));
-      }
-    },
-    credentials: true,
-  }),
-);
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(null, false);
+    }
+  },
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: true,
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
+app.options("/{*splat}", cors(corsOptions));
 
 app.use(express.json({ limit: "15mb" }));
 
@@ -137,4 +143,7 @@ app.get("/posts/:idOrSlug", optionalAuthMiddleware, (req, res) =>
   postController.getPost(req, res),
 );
 
-export const api = onRequest({ invoker: "public" }, app);
+export const api = onRequest(
+  { invoker: "public", cors: allowedOrigins },
+  app,
+);
