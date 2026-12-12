@@ -1,10 +1,12 @@
 import { Occupation } from "./occupation.enum";
+import { UserRole } from "./user-role.enum";
 
 export const DEFAULT_PROFILE_PICTURE = "standardProfilePicture/profilePicture.png";
 
 export interface UserEntity {
   id: string;
   firebaseUid: string;
+  role: UserRole;
   firstName: string;
   lastName: string;
   email: string;
@@ -20,9 +22,7 @@ export interface UserEntity {
 }
 
 /**
- * Evaluates whether a profile is complete.
- * Returns false if optional links (LinkedIn, GitHub, Website) are empty,
- * triggering the discrete yellow border + exclamation mark on the UI.
+ * Evaluates whether optional social links are filled in.
  */
 export function checkIsProfileComplete(user: Partial<UserEntity>): boolean {
   const hasLinkedin = Boolean(user.linkedinUrl && user.linkedinUrl.trim().length > 0);

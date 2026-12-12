@@ -2,8 +2,7 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Foto de perfil do usuário gerenciada de forma segura e direta pelo frontend:
-    // Apenas o usuário autenticado dono do UID pode fazer upload de sua própria foto.
+    // Foto de perfil do usuário gerenciada pelo próprio dono do UID.
     // Restrito a imagens PNG, JPG, JPEG e tamanho máximo de 5MB.
     match /pictures/{userId}/{fileName} {
       allow read: if true;
@@ -13,6 +12,22 @@ service firebase.storage {
                    && (request.resource.contentType == 'image/png'
                        || request.resource.contentType == 'image/jpeg'
                        || request.resource.contentType == 'image/jpg');
+    }
+
+    // Mídia dos artigos: capas, banners e imagens internas (leitura pública; escrita via Admin SDK pelo CREATOR)
+    match /covers/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /banners/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /article-images/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
     }
 
     // Foto de perfil padrão do sistema (somente leitura pública)

@@ -1,8 +1,18 @@
 import { firestoreDb } from "../../../shared/infrastructure/firebaseAdmin";
 import { UserEntity } from "../domain/user.entity";
+import { resolveUserRole } from "../domain/user-role.enum";
 
 export class UserRepository {
   private collection = firestoreDb.collection("users");
+
+  private hydrateUser(id: string, data: FirebaseFirestore.DocumentData): UserEntity {
+    const resolvedRole = resolveUserRole(id);
+    return {
+      ...data,
+      id,
+      role: resolvedRole,
+    } as UserEntity;
+  }
 
   public async findByFirebaseUid(firebaseUid: string): Promise<UserEntity | null> {
     const snapshot = await this.collection
@@ -15,7 +25,14 @@ export class UserRepository {
     }
 
     const doc = snapshot.docs[0];
-    return { ...doc.data(), id: doc.id } as UserEntity;
+    const raw = doc.data();
+    const user = this.hydrateUser(doc.id, raw);
+
+    if (raw.role !== user.role) {
+      await doc.ref.update({ role: user.role }).catch(() => undefined);
+    }
+
+    return user;
   }
 
   public async findById(id: string): Promise<UserEntity | null> {
@@ -25,12 +42,23 @@ export class UserRepository {
       return null;
     }
 
-    return { ...doc.data(), id: doc.id } as UserEntity;
+    const raw = doc.data() || {};
+    const user = this.hydrateUser(doc.id, raw);
+
+    if (raw.role !== user.role) {
+      await doc.ref.update({ role: user.role }).catch(() => undefined);
+    }
+
+    return user;
   }
 
   public async create(user: UserEntity): Promise<UserEntity> {
-    await this.collection.doc(user.id).set(user);
-    return user;
+    const sanitizedUser: UserEntity = {
+      ...user,
+      role: resolveUserRole(user.id),
+    };
+    await this.collection.doc(sanitizedUser.id).set(sanitizedUser);
+    return sanitizedUser;
   }
 
   public async update(id: string, updates: Partial<UserEntity>): Promise<UserEntity | null> {
@@ -42,12 +70,26 @@ export class UserRepository {
     }
 
     const updatedAt = new Date().toISOString();
-    const updatedData = { ...updates, updatedAt };
+    const {
+      role: _ignoredRole,
+      id: _ignoredId,
+      firebaseUid: _ignoredUid,
+      ...safeUpdates
+    } = updates;
+    void _ignoredRole;
+    void _ignoredId;
+    void _ignoredUid;
+
+    const updatedData = {
+      ...safeUpdates,
+      role: resolveUserRole(id),
+      updatedAt,
+    };
 
     await docRef.update(updatedData);
 
     const refreshed = await docRef.get();
-    return { ...refreshed.data(), id: refreshed.id } as UserEntity;
+    return this.hydrateUser(refreshed.id, refreshed.data() || {});
   }
 }
 

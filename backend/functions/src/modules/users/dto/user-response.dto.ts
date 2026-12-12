@@ -1,7 +1,9 @@
 import { UserEntity } from "../domain/user.entity";
+import { UserRole, resolveUserRole } from "../domain/user-role.enum";
 
 export interface UserResponseDto {
   id: string;
+  role: UserRole;
   firstName: string;
   lastName: string;
   photoUrl: string;
@@ -17,6 +19,7 @@ export interface UserResponseDto {
 export function toUserResponseDto(user: UserEntity): UserResponseDto {
   return {
     id: user.id,
+    role: resolveUserRole(user.id),
     firstName: user.firstName,
     lastName: user.lastName,
     photoUrl: user.photoUrl,

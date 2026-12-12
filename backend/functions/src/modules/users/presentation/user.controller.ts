@@ -6,6 +6,7 @@ import { ErrorCode } from "../../../shared/infrastructure/types/api.types";
 import { AuthenticatedRequest } from "../../../shared/infrastructure/middlewares/auth.middleware";
 import { userRepository } from "../repositories/user.repository";
 import { UserEntity, DEFAULT_PROFILE_PICTURE, checkIsProfileComplete } from "../domain/user.entity";
+import { UserRole } from "../domain/user-role.enum";
 import { toUserResponseDto } from "../dto/user-response.dto";
 import { GoogleLoginDto } from "../dto/google-login.dto";
 import { UpdateProfileDto } from "../dto/update-profile.dto";
@@ -13,14 +14,14 @@ import { UpdateProfileDto } from "../dto/update-profile.dto";
 export class UserController {
   /**
    * Handle Google Login / Registration
-   * Endpoint: POST /api/users/google-login
+   * Endpoint: POST /users/google-login
    */
   public async googleLogin(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { idToken, firstName, lastName, occupation, company, photoUrl } = req.body as GoogleLoginDto;
 
     if (!idToken) {
       sendError(res, ErrorCode.BAD_REQUEST, req.path, {
-        message: "O idToken do Google é obrigatório.",
+        message: "O token de acesso é obrigatório.",
       });
       return;
     }
@@ -30,7 +31,7 @@ export class UserController {
       decodedToken = await firebaseAdminAuth.verifyIdToken(idToken);
     } catch {
       sendError(res, ErrorCode.UNAUTHORIZED, req.path, {
-        message: "Token do Google inválido ou expirado.",
+        message: "Sessão inválida ou expirada. Faça login novamente.",
       });
       return;
     }
@@ -47,7 +48,7 @@ export class UserController {
 
     if (!firstName || !lastName || !occupation || !company) {
       sendError(res, ErrorCode.BAD_REQUEST, req.path, {
-        message: "Campos obrigatórios para registro: nome, sobrenome, ocupação e empresa.",
+        message: "Campos obrigatórios para cadastro: nome, sobrenome, ocupação e empresa.",
       });
       return;
     }
@@ -55,9 +56,11 @@ export class UserController {
     const newUserId = randomUUID();
     const now = new Date().toISOString();
 
+    // Every newly registered account is strictly created as MEMBER.
     const newUser: UserEntity = {
       id: newUserId,
       firebaseUid,
+      role: UserRole.MEMBER,
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       email,
@@ -77,7 +80,7 @@ export class UserController {
 
   /**
    * Get current authenticated user profile
-   * Endpoint: GET /api/users/me
+   * Endpoint: GET /users/me
    */
   public async getMe(req: AuthenticatedRequest, res: Response): Promise<void> {
     if (!req.firebaseUid) {
@@ -99,7 +102,7 @@ export class UserController {
 
   /**
    * Update profile details
-   * Endpoint: PATCH /api/users/me
+   * Endpoint: PATCH /users/me
    */
   public async updateProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
     if (!req.firebaseUid) {
@@ -122,8 +125,8 @@ export class UserController {
     const isValidUrl = (url?: string) => {
       if (!url) return true;
       try {
-        new URL(url);
-        return true;
+        const parsed = new URL(url);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
       } catch {
         return false;
       }
@@ -160,6 +163,30 @@ export class UserController {
     }
 
     sendSuccess(res, toUserResponseDto(updatedUser));
+  }
+
+  /**
+   * Get public profile for any registered user (safe subset, no email/firebaseUid).
+   * Endpoint: GET /users/:userId/public
+   */
+  public async getPublicProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const userId = String(req.params.userId || "").trim();
+    if (!userId) {
+      sendError(res, ErrorCode.BAD_REQUEST, req.path, {
+        message: "Perfil inválido.",
+      });
+      return;
+    }
+
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      sendError(res, ErrorCode.NOT_FOUND, req.path, {
+        message: "Perfil não encontrado.",
+      });
+      return;
+    }
+
+    sendSuccess(res, toUserResponseDto(user));
   }
 }
 
